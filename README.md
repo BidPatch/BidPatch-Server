@@ -1,1 +1,0 @@
-# BidPatch-Serveer
