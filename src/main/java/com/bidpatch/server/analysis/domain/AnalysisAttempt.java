@@ -168,6 +168,27 @@ public class AnalysisAttempt {
 		return createdAt;
 	}
 
+	public void accepted(String analysisId, Instant pollAt) {
+		this.analysisId = Objects.requireNonNull(analysisId, "analysisId");
+		status = Status.POLLING;
+		nextRunAt = Objects.requireNonNull(pollAt, "pollAt");
+	}
+
+	public void reschedule(Instant runAt) {
+		nextRunAt = Objects.requireNonNull(runAt, "runAt");
+	}
+
+	public void succeed() {
+		status = Status.SUCCEEDED;
+		nextRunAt = null;
+	}
+
+	public void fail(FailureDetails details) {
+		status = Status.FAILED;
+		failure = Objects.requireNonNull(details, "details");
+		nextRunAt = null;
+	}
+
 	public enum Status {
 		QUEUED, POLLING, SUCCEEDED, FAILED
 	}

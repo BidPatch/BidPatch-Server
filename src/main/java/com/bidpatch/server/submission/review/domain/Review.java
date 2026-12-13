@@ -127,6 +127,31 @@ public class Review {
 		return completedAt;
 	}
 
+	public void requeue(Instant now) {
+		status = Status.QUEUED;
+		failure = null;
+		updatedAt = now;
+		completedAt = null;
+	}
+
+	public void running(Instant now) {
+		status = Status.RUNNING;
+		updatedAt = now;
+	}
+
+	public void ready(Instant now) {
+		status = Status.READY;
+		updatedAt = now;
+		completedAt = now;
+	}
+
+	public void failed(FailureDetails details, Instant now) {
+		status = Status.FAILED;
+		failure = Objects.requireNonNull(details, "details");
+		updatedAt = now;
+		completedAt = now;
+	}
+
 	public enum Status {
 		QUEUED, RUNNING, READY, FAILED
 	}
