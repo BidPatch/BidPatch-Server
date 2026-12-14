@@ -1,8 +1,13 @@
 package com.bidpatch.server.user.service;
 
 import com.bidpatch.server.user.domain.User;
+import com.bidpatch.server.user.dto.LoginRequest;
+import com.bidpatch.server.user.dto.SessionResponse;
+import com.bidpatch.server.user.dto.SignupRequest;
+import com.bidpatch.server.user.dto.SignupResponse;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.repository.UserRepository;
+import com.bidpatch.server.user.security.AccessTokens;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -12,42 +17,51 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
 @Service
 public class UserService {
+
+	public record IssuedSession(SessionResponse response, String refreshToken, Instant sessionExpiresAt) {}
+
 	private record EmailInput(@NotBlank @Email String value) {}
 
 	private final UserRepository userRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final Validator validator;
 	private final SignupRateLimiter signupRateLimiter;
+	private final AuthSessionService authSessionService;
+	private final AccessTokens accessTokens;
 	private final String dummyHash;
 
 	public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder, Validator validator,
-			SignupRateLimiter signupRateLimiter) {
+			SignupRateLimiter signupRateLimiter, AuthSessionService authSessionService, AccessTokens accessTokens) {
 		this.userRepository = userRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.validator = validator;
 		this.signupRateLimiter = signupRateLimiter;
+		this.authSessionService = authSessionService;
+		this.accessTokens = accessTokens;
 		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
-	public UserSummary signup(String name, String email, String password, String address) {
+	public SignupResponse signup(SignupRequest request, String address) {
 		signupRateLimiter.check(address);
-		String normalized = normalizeEmail(email);
-		String displayName = name == null ? "" : name.strip();
+		String normalized = normalizeEmail(request.email());
+		String displayName = request.name() == null ? "" : request.name().strip();
 		if (displayName.isEmpty() || displayName.codePointCount(0, displayName.length()) > 120
-				|| !validPasswordLength(password, 8)) {
+				|| !validPasswordLength(request.password(), 8)) {
 			throw UserException.invalidRequest();
 		}
 		if (userRepository.existsByEmail(normalized)) {
 			throw duplicateEmail();
 		}
 		try {
-			return UserSummary.from(userRepository.saveAndFlush(new User(displayName, normalized, passwordEncoder.encode(password))));
+			User user = userRepository.saveAndFlush(new User(displayName, normalized, passwordEncoder.encode(request.password())));
+			return new SignupResponse(UserSummary.from(user));
 		} catch (DataIntegrityViolationException ex) {
 			for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
 				if (cause instanceof ConstraintViolationException violation && violation.getConstraintName() != null
@@ -59,7 +73,22 @@ public class UserService {
 		}
 	}
 
-	public UserSummary authenticate(String email, String password) {
+	public IssuedSession login(LoginRequest request, boolean webClient) {
+		accessTokens.requireConfigured();
+		UserSummary user = authenticate(request.email(), request.password());
+		return issueSession(authSessionService.open(user, webClient));
+	}
+
+	public Optional<IssuedSession> refresh(String refreshToken) {
+		accessTokens.requireConfigured();
+		return authSessionService.rotate(refreshToken).map(this::issueSession);
+	}
+
+	private IssuedSession issueSession(AuthSessionService.Grant grant) {
+		return new IssuedSession(accessTokens.issue(grant), grant.refreshToken(), grant.sessionExpiresAt());
+	}
+
+	private UserSummary authenticate(String email, String password) {
 		String normalized = normalizeEmail(email);
 		if (!validPasswordLength(password, 1)) {
 			throw UserException.invalidRequest();

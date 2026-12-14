@@ -89,7 +89,13 @@ class AccountApiTests {
 			HttpResponse<String> web = send("/auth/login", "POST", login, null, null, ORIGIN);
 			HttpResponse<String> bearer = send("/auth/login", "POST", login, null, null, null);
 			assertThat(bearer.headers().firstValue("Set-Cookie")).isEmpty();
-			assertThat(send("/auth/logout", "POST", null, null, cookie(web), ORIGIN).statusCode()).isEqualTo(204);
+			assertThat(send("/auth/logout", "POST", null, null, cookie(web), "https://evil.test").statusCode())
+					.isEqualTo(403);
+			assertThat(me(access(web)).statusCode()).isEqualTo(200);
+			HttpResponse<String> webLogout = send("/auth/logout", "POST", null, null, cookie(web), ORIGIN);
+			assertThat(webLogout.statusCode()).isEqualTo(204);
+			assertThat(webLogout.headers().firstValue("Set-Cookie")).hasValueSatisfying(value ->
+					assertThat(value).contains("Max-Age=0"));
 			assertThat(me(access(web)).statusCode()).isEqualTo(401);
 			assertThat(me(access(bearer)).statusCode()).isEqualTo(200);
 			assertThat(send("/auth/logout", "POST", null, access(bearer), null, null).statusCode()).isEqualTo(204);

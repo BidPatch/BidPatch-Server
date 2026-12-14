@@ -1,6 +1,7 @@
 package com.bidpatch.server.user.security;
 
 import com.bidpatch.server.user.service.AuthSessionService;
+import com.bidpatch.server.user.web.AuthHttpSupport;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -33,7 +34,7 @@ class ApiSecurity {
 		cors.setAllowedOrigins(Stream.concat(Stream.of(webOrigin), Arrays.stream(apiOrigins.split(",")))
 				.map(String::strip).filter(origin -> !origin.isEmpty() && !origin.equals("*")).distinct().toList());
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-BidPatch-Client"));
+		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", AuthHttpSupport.WEB_CLIENT_HEADER));
 		UrlBasedCorsConfigurationSource corsSource = new UrlBasedCorsConfigurationSource();
 		corsSource.registerCorsConfiguration("/api/v1/**", cors);
 		DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
@@ -83,6 +84,6 @@ class ApiSecurity {
 	private boolean isWebAuthRequest(HttpServletRequest request) {
 		String path = request.getRequestURI().substring(request.getContextPath().length());
 		return "POST".equals(request.getMethod()) && (path.equals("/api/v1/auth/refresh")
-				|| (path.equals("/api/v1/auth/logout") && "web".equals(request.getHeader("X-BidPatch-Client"))));
+				|| (path.equals("/api/v1/auth/logout") && AuthHttpSupport.isWebClient(request)));
 	}
 }
