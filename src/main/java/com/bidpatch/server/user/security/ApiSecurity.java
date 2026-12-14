@@ -26,7 +26,7 @@ import java.util.stream.Stream;
 @Configuration
 class ApiSecurity {
 	@Bean
-	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, AccessTokens accessTokens, AuthSessionService sessions,
+	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, AccessTokens accessTokens, AuthSessionService authSessionService,
 			@Value("${BIDPATCH_API_ORIGINS:}") String apiOrigins,
 			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) throws Exception {
 		var cors = new CorsConfiguration();
@@ -53,7 +53,7 @@ class ApiSecurity {
 						.jwt(jwt -> jwt.decoder(accessTokens::decode).jwtAuthenticationConverter(token -> {
 							Long userId = Long.valueOf(token.getSubject());
 							try {
-								if (!sessions.isActive(token.getClaimAsString("sid"), userId)) {
+								if (!authSessionService.isActive(token.getClaimAsString("sid"), userId)) {
 									throw new OAuth2AuthenticationException(new OAuth2Error("invalid_token"));
 								}
 							} catch (DataAccessException ex) {

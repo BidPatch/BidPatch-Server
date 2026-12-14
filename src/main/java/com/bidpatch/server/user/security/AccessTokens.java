@@ -1,7 +1,7 @@
 package com.bidpatch.server.user.security;
 
 import com.bidpatch.server.user.dto.SessionResponse;
-import com.bidpatch.server.user.service.AccountException;
+import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.AuthSessionService;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
@@ -52,7 +52,7 @@ public class AccessTokens {
 
 	public void requireConfigured() {
 		if (encoder == null) {
-			throw new AccountException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+			throw new UserException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
 					"인증 서비스를 사용할 수 없습니다.");
 		}
 	}
@@ -72,7 +72,7 @@ public class AccessTokens {
 			expiresAt = grant.sessionExpiresAt();
 		}
 		if (!expiresAt.isAfter(now)) {
-			throw AccountException.authRequired();
+			throw UserException.authRequired();
 		}
 		var claims = JwtClaimsSet.builder().issuer(issuer).audience(List.of(AUDIENCE))
 				.subject(grant.user().id()).id(UUID.randomUUID().toString())

@@ -24,15 +24,15 @@ class LoginController {
 
 	private record LoginRequest(String email, String password) {}
 
-	private final AccountService accounts;
-	private final AuthSessionService sessions;
+	private final UserService userService;
+	private final AuthSessionService authSessionService;
 	private final AccessTokens accessTokens;
 	private final String webOrigin;
 
-	LoginController(AccountService accounts, AuthSessionService sessions, AccessTokens accessTokens,
+	LoginController(UserService userService, AuthSessionService authSessionService, AccessTokens accessTokens,
 			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) {
-		this.accounts = accounts;
-		this.sessions = sessions;
+		this.userService = userService;
+		this.authSessionService = authSessionService;
 		this.accessTokens = accessTokens;
 		this.webOrigin = webOrigin;
 	}
@@ -44,8 +44,8 @@ class LoginController {
 			requireWebOrigin(request);
 		}
 		accessTokens.requireConfigured();
-		var account = accounts.authenticate(login.email(), login.password(), request.getRemoteAddr());
-		return response(sessions.open(account.user(), web));
+		var account = userService.authenticate(login.email(), login.password(), request.getRemoteAddr());
+		return response(authSessionService.open(account.user(), web));
 	}
 
 	@PostMapping("/auth/refresh")
@@ -53,7 +53,7 @@ class LoginController {
 			HttpServletRequest request) {
 		requireWebOrigin(request);
 		accessTokens.requireConfigured();
-		var grant = sessions.rotate(cookie);
+		var grant = authSessionService.rotate(cookie);
 		if (grant.isEmpty()) {
 			throw new RejectedRefresh();
 		}
@@ -65,25 +65,25 @@ class LoginController {
 			HttpServletRequest request, JwtAuthenticationToken authentication) {
 		if (webMode(request)) {
 			requireWebOrigin(request);
-			sessions.revokeByRefresh(cookie);
+			authSessionService.revokeByRefresh(cookie);
 			return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, clearCookie()).build();
 		}
 		if (authentication == null) {
-			throw AccountException.authRequired();
+			throw UserException.authRequired();
 		}
-		sessions.revoke(authentication.getToken().getClaimAsString("sid"));
+		authSessionService.revoke(authentication.getToken().getClaimAsString("sid"));
 		return ResponseEntity.noContent().build();
 	}
 
 	@GetMapping("/users/me")
 	ResponseEntity<UserResponse> me(@User AuthenticatedUser user) {
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(accounts.getMe(user.userId()));
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(userService.getMe(user.userId()));
 	}
 
 	@ExceptionHandler(RejectedRefresh.class)
 	ResponseEntity<ProblemDetail> rejectedRefresh() {
-		var error = AccountException.authRequired();
-		var response = AccountErrorHandler.response(error);
+		var error = UserException.authRequired();
+		var response = UserExceptionHandler.response(error);
 		return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
 				.header(HttpHeaders.SET_COOKIE, clearCookie()).body(response.getBody());
 	}
@@ -104,7 +104,7 @@ class LoginController {
 
 	private void requireWebOrigin(HttpServletRequest request) {
 		if (webOrigin.isBlank() || !webMode(request) || !webOrigin.equals(request.getHeader(HttpHeaders.ORIGIN))) {
-			throw new AccountException(HttpStatus.FORBIDDEN, "AUTH_ORIGIN_NOT_ALLOWED", "허용된 웹 요청이 아닙니다.");
+			throw new UserException(HttpStatus.FORBIDDEN, "AUTH_ORIGIN_NOT_ALLOWED", "허용된 웹 요청이 아닙니다.");
 		}
 	}
 

@@ -1,6 +1,6 @@
 package com.bidpatch.server.user.controller;
 
-import com.bidpatch.server.user.service.AccountException;
+import com.bidpatch.server.user.service.UserException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -10,13 +10,13 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.util.UUID;
 
 @RestControllerAdvice(basePackages = "com.bidpatch.server.user.controller")
-class AccountErrorHandler {
-	@ExceptionHandler(AccountException.class)
-	ResponseEntity<ProblemDetail> handle(AccountException ex) {
+class UserExceptionHandler {
+	@ExceptionHandler(UserException.class)
+	ResponseEntity<ProblemDetail> handle(UserException ex) {
 		return response(ex);
 	}
 
-	static ResponseEntity<ProblemDetail> response(AccountException ex) {
+	static ResponseEntity<ProblemDetail> response(UserException ex) {
 		ProblemDetail body = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
 		body.setProperty("code", ex.code());
 		body.setProperty("requestId", UUID.randomUUID().toString());
@@ -29,12 +29,12 @@ class AccountErrorHandler {
 
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	ResponseEntity<ProblemDetail> invalidRequest() {
-		return handle(AccountException.invalidRequest());
+		return handle(UserException.invalidRequest());
 	}
 
 	@ExceptionHandler(DataAccessException.class)
 	ResponseEntity<ProblemDetail> unavailable() {
-		return handle(new AccountException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+		return handle(new UserException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
 				"잠시 후 다시 시도해 주세요."));
 	}
 }

@@ -27,21 +27,22 @@ public class AuthSessionService {
 
 	public record Grant(UserResponse.Account user, String sessionId, Instant sessionExpiresAt, String refreshToken) {}
 
-	private final AuthSessionRepository sessions;
-	private final AuthRefreshTokenRepository tokens;
-	private final UserRepository users;
+	private final AuthSessionRepository authSessionRepository;
+	private final AuthRefreshTokenRepository authRefreshTokenRepository;
+	private final UserRepository userRepository;
 	private final SecureRandom random = new SecureRandom();
 
-	public AuthSessionService(AuthSessionRepository sessions, AuthRefreshTokenRepository tokens, UserRepository users) {
-		this.sessions = sessions;
-		this.tokens = tokens;
-		this.users = users;
+	public AuthSessionService(AuthSessionRepository authSessionRepository,
+			AuthRefreshTokenRepository authRefreshTokenRepository, UserRepository userRepository) {
+		this.authSessionRepository = authSessionRepository;
+		this.authRefreshTokenRepository = authRefreshTokenRepository;
+		this.userRepository = userRepository;
 	}
 
 	@Transactional
 	public Grant open(UserResponse.Account account, boolean web) {
 		Instant expiresAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(web ? WEB_TTL : ACCESS_TTL);
-		var session = sessions.save(new AuthSession(users.getReferenceById(Long.valueOf(account.id())), expiresAt, web));
+		var session = authSessionRepository.save(new AuthSession(userRepository.getReferenceById(Long.valueOf(account.id())), expiresAt, web));
 		return new Grant(account, session.getId(), expiresAt, web ? issueRefresh(session) : null);
 	}
 
@@ -51,7 +52,7 @@ public class AuthSessionService {
 		if (reference == null) {
 			return Optional.empty();
 		}
-		var session = sessions.lockById(reference.getSessionId()).orElse(null);
+		var session = authSessionRepository.lockById(reference.getSessionId()).orElse(null);
 		Instant now = Instant.now();
 		if (session == null || !session.isActive(now)) {
 			return Optional.empty();
@@ -67,38 +68,38 @@ public class AuthSessionService {
 
 	@Transactional
 	public void revokeByRefresh(String value) {
-		reference(value).flatMap(token -> sessions.lockById(token.getSessionId()))
+		reference(value).flatMap(token -> authSessionRepository.lockById(token.getSessionId()))
 				.ifPresent(session -> session.revoke(Instant.now()));
 	}
 
 	@Transactional
 	public void revoke(String sessionId) {
-		sessions.lockById(sessionId).ifPresent(session -> session.revoke(Instant.now()));
+		authSessionRepository.lockById(sessionId).ifPresent(session -> session.revoke(Instant.now()));
 	}
 
 	@Transactional(readOnly = true)
 	public boolean isActive(String sessionId, Long userId) {
-		return sessions.existsByIdAndUser_IdAndRevokedAtIsNullAndExpiresAtAfter(sessionId, userId, Instant.now());
+		return authSessionRepository.existsByIdAndUser_IdAndRevokedAtIsNullAndExpiresAtAfter(sessionId, userId, Instant.now());
 	}
 
 	@Scheduled(fixedDelayString = "PT1H")
 	@Transactional
 	public void removeExpiredSessions() {
-		sessions.deleteExpired(Instant.now());
+		authSessionRepository.deleteExpired(Instant.now());
 	}
 
 	private Optional<AuthRefreshTokenRepository.TokenReference> reference(String value) {
 		if (value == null || value.length() != 43) {
 			return Optional.empty();
 		}
-		return tokens.findReference(hash(value));
+		return authRefreshTokenRepository.findReference(hash(value));
 	}
 
 	private String issueRefresh(AuthSession session) {
 		byte[] bytes = new byte[32];
 		random.nextBytes(bytes);
 		String value = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-		tokens.save(new AuthRefreshToken(hash(value), session));
+		authRefreshTokenRepository.save(new AuthRefreshToken(hash(value), session));
 		return value;
 	}
 

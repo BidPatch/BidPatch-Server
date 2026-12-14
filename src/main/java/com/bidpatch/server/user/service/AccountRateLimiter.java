@@ -47,7 +47,7 @@ public class AccountRateLimiter {
 		}
 		try {
 			return verify.get();
-		} catch (AccountException ex) {
+		} catch (UserException ex) {
 			if ("INVALID_CREDENTIALS".equals(ex.code())) {
 				increment(key, 5, Duration.ofMinutes(5));
 			}
@@ -68,8 +68,8 @@ public class AccountRateLimiter {
 		});
 	}
 
-	private AccountException limited(Instant now, Instant end) {
-		return new AccountException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED",
+	private UserException limited(Instant now, Instant end) {
+		return new UserException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED",
 				"잠시 후 다시 시도해 주세요.", Duration.between(now, end).toSeconds() + 1);
 	}
 }

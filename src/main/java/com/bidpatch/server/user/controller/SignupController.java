@@ -1,7 +1,7 @@
 package com.bidpatch.server.user.controller;
 
 import com.bidpatch.server.user.dto.UserResponse;
-import com.bidpatch.server.user.service.AccountService;
+import com.bidpatch.server.user.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -11,15 +11,15 @@ import org.springframework.web.bind.annotation.*;
 class SignupController {
 	private record SignupRequest(String name, String email, String password) {}
 
-	private final AccountService accounts;
+	private final UserService userService;
 
-	SignupController(AccountService accounts) {
-		this.accounts = accounts;
+	SignupController(UserService userService) {
+		this.userService = userService;
 	}
 
 	@PostMapping("/signup")
 	@ResponseStatus(HttpStatus.CREATED)
 	UserResponse signup(@RequestBody SignupRequest data, HttpServletRequest request) {
-		return accounts.signup(data.name(), data.email(), data.password(), request.getRemoteAddr());
+		return userService.signup(data.name(), data.email(), data.password(), request.getRemoteAddr());
 	}
 }

@@ -16,36 +16,37 @@ import java.util.Locale;
 import java.util.UUID;
 
 @Service
-public class AccountService {
+public class UserService {
 	private record EmailInput(@NotBlank @Email String value) {}
 
-	private final UserRepository users;
-	private final PasswordEncoder passwords;
+	private final UserRepository userRepository;
+	private final PasswordEncoder passwordEncoder;
 	private final Validator validator;
-	private final AccountRateLimiter rateLimiter;
+	private final AccountRateLimiter accountRateLimiter;
 	private final String dummyHash;
 
-	public AccountService(UserRepository users, PasswordEncoder passwords, Validator validator, AccountRateLimiter rateLimiter) {
-		this.users = users;
-		this.passwords = passwords;
+	public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder, Validator validator,
+			AccountRateLimiter accountRateLimiter) {
+		this.userRepository = userRepository;
+		this.passwordEncoder = passwordEncoder;
 		this.validator = validator;
-		this.rateLimiter = rateLimiter;
-		this.dummyHash = passwords.encode(UUID.randomUUID().toString());
+		this.accountRateLimiter = accountRateLimiter;
+		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
 	public UserResponse signup(String name, String email, String password, String address) {
-		rateLimiter.signup(address);
+		accountRateLimiter.signup(address);
 		String normalized = normalizeEmail(email);
 		String displayName = name == null ? "" : name.strip();
 		if (displayName.isEmpty() || displayName.codePointCount(0, displayName.length()) > 120
 				|| !validPasswordLength(password, 8)) {
-			throw AccountException.invalidRequest();
+			throw UserException.invalidRequest();
 		}
-		if (users.existsByEmail(normalized)) {
+		if (userRepository.existsByEmail(normalized)) {
 			throw duplicateEmail();
 		}
 		try {
-			return UserResponse.from(users.saveAndFlush(new User(displayName, normalized, passwords.encode(password))));
+			return UserResponse.from(userRepository.saveAndFlush(new User(displayName, normalized, passwordEncoder.encode(password))));
 		} catch (DataIntegrityViolationException ex) {
 			for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
 				if (cause instanceof ConstraintViolationException violation && violation.getConstraintName() != null
@@ -60,25 +61,25 @@ public class AccountService {
 	public UserResponse authenticate(String email, String password, String address) {
 		String normalized = normalizeEmail(email);
 		if (!validPasswordLength(password, 1)) {
-			throw AccountException.invalidRequest();
+			throw UserException.invalidRequest();
 		}
-		return rateLimiter.login(address, normalized, () -> {
-			var user = users.findByEmail(normalized);
-			boolean matches = passwords.matches(password, user.map(User::getPasswordHash).orElse(dummyHash));
+		return accountRateLimiter.login(address, normalized, () -> {
+			var user = userRepository.findByEmail(normalized);
+			boolean matches = passwordEncoder.matches(password, user.map(User::getPasswordHash).orElse(dummyHash));
 			return user.filter(account -> matches).map(UserResponse::from)
-					.orElseThrow(() -> new AccountException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
+					.orElseThrow(() -> new UserException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
 							"이메일 또는 비밀번호를 확인해 주세요."));
 		});
 	}
 
 	public UserResponse getMe(Long id) {
-		return users.findById(id).map(UserResponse::from).orElseThrow(AccountException::authRequired);
+		return userRepository.findById(id).map(UserResponse::from).orElseThrow(UserException::authRequired);
 	}
 
 	private String normalizeEmail(String input) {
 		String normalized = input == null ? "" : input.strip().toLowerCase(Locale.ROOT);
 		if (normalized.length() > 254 || !validator.validate(new EmailInput(normalized)).isEmpty()) {
-			throw AccountException.invalidRequest();
+			throw UserException.invalidRequest();
 		}
 		return normalized;
 	}
@@ -91,7 +92,7 @@ public class AccountService {
 		return count >= minimum && count <= 128;
 	}
 
-	private AccountException duplicateEmail() {
-		return new AccountException(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "이미 가입된 이메일입니다.");
+	private UserException duplicateEmail() {
+		return new UserException(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "이미 가입된 이메일입니다.");
 	}
 }
