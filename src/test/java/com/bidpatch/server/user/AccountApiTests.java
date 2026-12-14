@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
@@ -38,30 +39,30 @@ class AccountApiTests {
 				{"email":"%s","password":"%s"}
 				""".formatted(email, password);
 		try {
-			var tooShort = send("/auth/signup", "POST", """
+			HttpResponse<String> tooShort = send("/auth/signup", "POST", """
 					{"name":"테스트","email":"%s","password":"Test-12"}
 					""".formatted(email), null, null, null);
 			assertThat(tooShort.statusCode()).isEqualTo(400);
 			assertThat(json.readTree(tooShort.body()).path("code").stringValue()).isEqualTo("INVALID_REQUEST");
 
-			var signup = send("/auth/signup", "POST", """
+			HttpResponse<String> signup = send("/auth/signup", "POST", """
 					{"name":"테스트","email":" %s ","password":"%s"}
 					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null, null);
 			assertThat(signup.statusCode()).isEqualTo(201);
-			var signedUpUser = json.readTree(signup.body()).path("user");
+			JsonNode signedUpUser = json.readTree(signup.body()).path("user");
 			String id = signedUpUser.path("id").stringValue();
 			assertThat(id).isNotBlank();
 			assertThat(signedUpUser.path("name").stringValue()).isEqualTo("테스트");
 			assertThat(signedUpUser.path("email").stringValue()).isEqualTo(email);
 
-			var duplicate = send("/auth/signup", "POST",
+			HttpResponse<String> duplicate = send("/auth/signup", "POST",
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
 					null, null, null);
 			assertThat(duplicate.statusCode()).isEqualTo(409);
 			assertThat(send("/auth/login", "POST", login.replace(password, "wrong password"), null, null, null)
 					.statusCode()).isEqualTo(401);
 
-			var signedIn = send("/auth/login", "POST", login, null, null, ORIGIN);
+			HttpResponse<String> signedIn = send("/auth/login", "POST", login, null, null, ORIGIN);
 			assertThat(signedIn.statusCode()).isEqualTo(200);
 			String oldCookie = cookie(signedIn);
 			String oldAccess = access(signedIn);
@@ -71,7 +72,7 @@ class AccountApiTests {
 
 			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, "https://evil.test").statusCode())
 					.isEqualTo(403);
-			var refreshed = send("/auth/refresh", "POST", null, null, oldCookie, ORIGIN);
+			HttpResponse<String> refreshed = send("/auth/refresh", "POST", null, null, oldCookie, ORIGIN);
 			assertThat(refreshed.statusCode()).isEqualTo(200);
 			assertThat(cookie(refreshed)).isNotEqualTo(oldCookie);
 			assertThat(me(access(refreshed)).statusCode()).isEqualTo(200);
@@ -80,8 +81,8 @@ class AccountApiTests {
 			assertThat(me(oldAccess).statusCode()).isEqualTo(401);
 			assertThat(me(access(refreshed)).statusCode()).isEqualTo(401);
 
-			var web = send("/auth/login", "POST", login, null, null, ORIGIN);
-			var bearer = send("/auth/login", "POST", login, null, null, null);
+			HttpResponse<String> web = send("/auth/login", "POST", login, null, null, ORIGIN);
+			HttpResponse<String> bearer = send("/auth/login", "POST", login, null, null, null);
 			assertThat(bearer.headers().firstValue("Set-Cookie")).isEmpty();
 			assertThat(send("/auth/logout", "POST", null, null, cookie(web), ORIGIN).statusCode()).isEqualTo(204);
 			assertThat(me(access(web)).statusCode()).isEqualTo(401);
@@ -110,7 +111,7 @@ class AccountApiTests {
 
 	private HttpResponse<String> send(String path, String method, String body, String token, String cookie, String origin)
 			throws Exception {
-		var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path));
+		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path));
 		if (token != null) request.header("Authorization", "Bearer " + token);
 		if (cookie != null) request.header("Cookie", cookie);
 		if (origin != null) request.header("Origin", origin).header("X-BidPatch-Client", "web");

@@ -20,7 +20,7 @@ class UserExceptionHandler {
 		ProblemDetail body = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
 		body.setProperty("code", ex.code());
 		body.setProperty("requestId", UUID.randomUUID().toString());
-		var response = ResponseEntity.status(ex.status()).cacheControl(CacheControl.noStore());
+		ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status()).cacheControl(CacheControl.noStore());
 		if (ex.retryAfter() != null) {
 			response.header(HttpHeaders.RETRY_AFTER, ex.retryAfter().toString());
 		}

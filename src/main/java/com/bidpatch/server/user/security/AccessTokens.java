@@ -43,9 +43,9 @@ public class AccessTokens {
 		if (environment.acceptsProfiles(Profiles.of("prod")) && "bidpatch-local".equals(issuer)) {
 			throw new IllegalArgumentException("Set BIDPATCH_JWT_ISSUER for the production environment");
 		}
-		var key = new SecretKeySpec(bytes, "HmacSHA256");
+		SecretKeySpec key = new SecretKeySpec(bytes, "HmacSHA256");
 		this.encoder = new NimbusJwtEncoder(new ImmutableSecret<>(key));
-		var nimbus = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+		NimbusJwtDecoder nimbus = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
 		nimbus.setJwtValidator(this::validate);
 		this.decoder = nimbus;
 	}
@@ -74,10 +74,10 @@ public class AccessTokens {
 		if (!expiresAt.isAfter(now)) {
 			throw UserException.authRequired();
 		}
-		var claims = JwtClaimsSet.builder().issuer(issuer).audience(List.of(AUDIENCE))
+		JwtClaimsSet claims = JwtClaimsSet.builder().issuer(issuer).audience(List.of(AUDIENCE))
 				.subject(grant.user().id()).id(UUID.randomUUID().toString())
 				.claim("sid", grant.sessionId()).issuedAt(now).expiresAt(expiresAt).build();
-		var headers = JwsHeader.with(MacAlgorithm.HS256).build();
+		JwsHeader headers = JwsHeader.with(MacAlgorithm.HS256).build();
 		return new SessionResponse(grant.user(), encoder.encode(JwtEncoderParameters.from(headers, claims)).getTokenValue(),
 				expiresAt);
 	}

@@ -13,6 +13,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -64,7 +65,7 @@ public class UserService {
 			throw UserException.invalidRequest();
 		}
 		return accountRateLimiter.login(address, normalized, () -> {
-			var user = userRepository.findByEmail(normalized);
+			Optional<User> user = userRepository.findByEmail(normalized);
 			boolean matches = passwordEncoder.matches(password, user.map(User::getPasswordHash).orElse(dummyHash));
 			return user.filter(account -> matches).map(UserSummary::from)
 					.orElseThrow(() -> new UserException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",

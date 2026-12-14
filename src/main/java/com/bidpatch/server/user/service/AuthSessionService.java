@@ -42,17 +42,18 @@ public class AuthSessionService {
 	@Transactional
 	public Grant open(UserSummary account, boolean web) {
 		Instant expiresAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(web ? WEB_TTL : ACCESS_TTL);
-		var session = authSessionRepository.save(new AuthSession(userRepository.getReferenceById(Long.valueOf(account.id())), expiresAt, web));
+		AuthSession session = authSessionRepository.save(
+				new AuthSession(userRepository.getReferenceById(Long.valueOf(account.id())), expiresAt, web));
 		return new Grant(account, session.getId(), expiresAt, web ? issueRefresh(session) : null);
 	}
 
 	@Transactional
 	public Optional<Grant> rotate(String value) {
-		var reference = reference(value).orElse(null);
+		AuthRefreshTokenRepository.TokenReference reference = reference(value).orElse(null);
 		if (reference == null) {
 			return Optional.empty();
 		}
-		var session = authSessionRepository.lockById(reference.getSessionId()).orElse(null);
+		AuthSession session = authSessionRepository.lockById(reference.getSessionId()).orElse(null);
 		Instant now = Instant.now();
 		if (session == null || !session.isActive(now)) {
 			return Optional.empty();
@@ -62,7 +63,7 @@ public class AuthSessionService {
 			return Optional.empty();
 		}
 		session.rotate();
-		var account = UserSummary.from(session.getUser());
+		UserSummary account = UserSummary.from(session.getUser());
 		return Optional.of(new Grant(account, session.getId(), session.getExpiresAt(), issueRefresh(session)));
 	}
 

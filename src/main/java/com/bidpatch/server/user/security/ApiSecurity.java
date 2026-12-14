@@ -29,14 +29,14 @@ class ApiSecurity {
 	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, AccessTokens accessTokens, AuthSessionService authSessionService,
 			@Value("${BIDPATCH_API_ORIGINS:}") String apiOrigins,
 			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) throws Exception {
-		var cors = new CorsConfiguration();
+		CorsConfiguration cors = new CorsConfiguration();
 		cors.setAllowedOrigins(Stream.concat(Stream.of(webOrigin), Arrays.stream(apiOrigins.split(",")))
 				.map(String::strip).filter(origin -> !origin.isEmpty() && !origin.equals("*")).distinct().toList());
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
 		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-BidPatch-Client"));
-		var corsSource = new UrlBasedCorsConfigurationSource();
+		UrlBasedCorsConfigurationSource corsSource = new UrlBasedCorsConfigurationSource();
 		corsSource.registerCorsConfiguration("/api/v1/**", cors);
-		var resolver = new DefaultBearerTokenResolver();
+		DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
 
 		return http.securityMatcher("/api/v1/**")
 				.cors(config -> config.configurationSource(corsSource))

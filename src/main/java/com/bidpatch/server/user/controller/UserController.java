@@ -5,6 +5,7 @@ import com.bidpatch.server.user.dto.MeResponse;
 import com.bidpatch.server.user.dto.SessionResponse;
 import com.bidpatch.server.user.dto.SignupRequest;
 import com.bidpatch.server.user.dto.SignupResponse;
+import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AccessTokens;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -55,7 +57,7 @@ class UserController {
 	@PostMapping("/auth/signup")
 	@ResponseStatus(HttpStatus.CREATED)
 	SignupResponse signup(@RequestBody SignupRequest signupRequest, HttpServletRequest request) {
-		var user = userService.signup(signupRequest.name(), signupRequest.email(), signupRequest.password(),
+		UserSummary user = userService.signup(signupRequest.name(), signupRequest.email(), signupRequest.password(),
 				request.getRemoteAddr());
 		return new SignupResponse(user);
 	}
@@ -67,7 +69,8 @@ class UserController {
 			requireWebOrigin(request);
 		}
 		accessTokens.requireConfigured();
-		var user = userService.authenticate(loginRequest.email(), loginRequest.password(), request.getRemoteAddr());
+		UserSummary user = userService.authenticate(loginRequest.email(), loginRequest.password(),
+				request.getRemoteAddr());
 		return response(authSessionService.open(user, web));
 	}
 
@@ -76,7 +79,7 @@ class UserController {
 			HttpServletRequest request) {
 		requireWebOrigin(request);
 		accessTokens.requireConfigured();
-		var grant = authSessionService.rotate(cookie);
+		Optional<AuthSessionService.Grant> grant = authSessionService.rotate(cookie);
 		if (grant.isEmpty()) {
 			throw new RejectedRefresh();
 		}
@@ -106,15 +109,15 @@ class UserController {
 
 	@ExceptionHandler(RejectedRefresh.class)
 	ResponseEntity<ProblemDetail> rejectedRefresh() {
-		var error = UserException.authRequired();
-		var response = UserExceptionHandler.response(error);
+		UserException error = UserException.authRequired();
+		ResponseEntity<ProblemDetail> response = UserExceptionHandler.response(error);
 		return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
 				.header(HttpHeaders.SET_COOKIE, clearCookie()).body(response.getBody());
 	}
 
 	private ResponseEntity<SessionResponse> response(AuthSessionService.Grant grant) {
-		var session = accessTokens.issue(grant);
-		var builder = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+		SessionResponse session = accessTokens.issue(grant);
+		ResponseEntity.BodyBuilder builder = ResponseEntity.ok().cacheControl(CacheControl.noStore());
 		if (grant.refreshToken() != null) {
 			long seconds = Math.max(1, Duration.between(Instant.now(), grant.sessionExpiresAt()).toSeconds());
 			builder.header(HttpHeaders.SET_COOKIE, cookie(grant.refreshToken(), seconds));
