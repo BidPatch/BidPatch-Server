@@ -18,6 +18,8 @@ Java 21, 저장소의 Gradle Wrapper, MySQL을 사용합니다. MySQL에 `utf8mb
 
 기본 서버 포트는 `8080`입니다.
 
+Agent에 공고와 검토 원본을 제공하려면 [읽기 뷰 설정](docs/agent-read-views.md)을 참고하세요.
+
 ## 검증과 빌드
 
 통합 테스트는 지정한 MySQL 스키마에 연결합니다. 계정 API 테스트는 Docker의 Testcontainers로 Redis를 실행합니다.
