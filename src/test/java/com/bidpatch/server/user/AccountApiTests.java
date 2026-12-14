@@ -1,0 +1,112 @@
+package com.bidpatch.server.user;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.net.http.*;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+		"BIDPATCH_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"BIDPATCH_WEB_ORIGIN=https://bidpatch.test",
+		"BIDPATCH_API_ORIGINS=https://bidpatch.test"
+})
+class AccountApiTests {
+	private static final String ORIGIN = "https://bidpatch.test";
+	private final HttpClient http = HttpClient.newHttpClient();
+
+	@LocalServerPort
+	int port;
+
+	@Autowired
+	ObjectMapper json;
+
+	@Autowired
+	JdbcTemplate jdbc;
+
+	@Test
+	void registersAuthenticatesRotatesAndRevokesTheCorrectSession() throws Exception {
+		String email = UUID.randomUUID() + "@example.test";
+		String password = "test passphrase 123";
+		String login = """
+				{"email":"%s","password":"%s"}
+				""".formatted(email, password);
+		try {
+			var signup = send("/auth/signup", "POST", """
+					{"name":"테스트","email":" %s ","password":"%s"}
+					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null, null);
+			assertThat(signup.statusCode()).isEqualTo(201);
+			String id = json.readTree(signup.body()).path("user").path("id").asText();
+			assertThat(id).isNotBlank();
+
+			var duplicate = send("/auth/signup", "POST",
+					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
+					null, null, null);
+			assertThat(duplicate.statusCode()).isEqualTo(409);
+			assertThat(send("/auth/login", "POST", login.replace(password, "wrong password"), null, null, null)
+					.statusCode()).isEqualTo(401);
+
+			var signedIn = send("/auth/login", "POST", login, null, null, ORIGIN);
+			assertThat(signedIn.statusCode()).isEqualTo(200);
+			String oldCookie = cookie(signedIn);
+			String oldAccess = access(signedIn);
+			assertThat(json.readTree(me(oldAccess).body()).path("user").path("id").asText()).isEqualTo(id);
+			assertThat(me(oldAccess + "broken").statusCode()).isEqualTo(401);
+
+			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, "https://evil.test").statusCode())
+					.isEqualTo(403);
+			var refreshed = send("/auth/refresh", "POST", null, null, oldCookie, ORIGIN);
+			assertThat(refreshed.statusCode()).isEqualTo(200);
+			assertThat(cookie(refreshed)).isNotEqualTo(oldCookie);
+			assertThat(me(access(refreshed)).statusCode()).isEqualTo(200);
+
+			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, ORIGIN).statusCode()).isEqualTo(401);
+			assertThat(me(oldAccess).statusCode()).isEqualTo(401);
+			assertThat(me(access(refreshed)).statusCode()).isEqualTo(401);
+
+			var web = send("/auth/login", "POST", login, null, null, ORIGIN);
+			var bearer = send("/auth/login", "POST", login, null, null, null);
+			assertThat(bearer.headers().firstValue("Set-Cookie")).isEmpty();
+			assertThat(send("/auth/logout", "POST", null, null, cookie(web), ORIGIN).statusCode()).isEqualTo(204);
+			assertThat(me(access(web)).statusCode()).isEqualTo(401);
+			assertThat(me(access(bearer)).statusCode()).isEqualTo(200);
+			assertThat(send("/auth/logout", "POST", null, access(bearer), null, null).statusCode()).isEqualTo(204);
+			assertThat(me(access(bearer)).statusCode()).isEqualTo(401);
+		} finally {
+			jdbc.update("delete from auth_sessions where user_id in (select id from users where email = ?)", email);
+			jdbc.update("delete from users where email = ?", email);
+		}
+	}
+
+	private HttpResponse<String> me(String access) throws Exception {
+		return send("/users/me", "GET", null, access, null, null);
+	}
+
+	private String cookie(HttpResponse<String> response) {
+		String value = response.headers().firstValue("Set-Cookie").orElseThrow();
+		assertThat(value).contains("HttpOnly", "Secure", "SameSite=Lax");
+		return value.split(";", 2)[0];
+	}
+
+	private String access(HttpResponse<String> response) {
+		return json.readTree(response.body()).path("accessToken").asText();
+	}
+
+	private HttpResponse<String> send(String path, String method, String body, String token, String cookie, String origin)
+			throws Exception {
+		var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path));
+		if (token != null) request.header("Authorization", "Bearer " + token);
+		if (cookie != null) request.header("Cookie", cookie);
+		if (origin != null) request.header("Origin", origin).header("X-BidPatch-Client", "web");
+		if (body != null) request.header("Content-Type", "application/json");
+		request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+		return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+	}
+}
