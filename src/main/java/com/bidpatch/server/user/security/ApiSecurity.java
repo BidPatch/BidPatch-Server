@@ -21,17 +21,19 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 @Configuration
 class ApiSecurity {
 	@Bean
 	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, AccessTokens accessTokens, AuthSessionService sessions,
-			@Value("${BIDPATCH_API_ORIGINS:}") String apiOrigins) throws Exception {
+			@Value("${BIDPATCH_API_ORIGINS:}") String apiOrigins,
+			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) throws Exception {
 		var cors = new CorsConfiguration();
-		cors.setAllowedOrigins(Arrays.stream(apiOrigins.split(",")).map(String::strip)
-				.filter(origin -> !origin.isEmpty() && !origin.equals("*")).toList());
+		cors.setAllowedOrigins(Stream.concat(Stream.of(webOrigin), Arrays.stream(apiOrigins.split(",")))
+				.map(String::strip).filter(origin -> !origin.isEmpty() && !origin.equals("*")).distinct().toList());
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-BidPatch-Client"));
 		var corsSource = new UrlBasedCorsConfigurationSource();
 		corsSource.registerCorsConfiguration("/api/v1/**", cors);
 		var resolver = new DefaultBearerTokenResolver();

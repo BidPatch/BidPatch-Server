@@ -15,8 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
 		"BIDPATCH_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-		"BIDPATCH_WEB_ORIGIN=https://bidpatch.test",
-		"BIDPATCH_API_ORIGINS=https://bidpatch.test"
+		"BIDPATCH_WEB_ORIGIN=https://bidpatch.test"
 })
 class AccountApiTests {
 	private static final String ORIGIN = "https://bidpatch.test";
@@ -43,7 +42,7 @@ class AccountApiTests {
 					{"name":"테스트","email":" %s ","password":"%s"}
 					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null, null);
 			assertThat(signup.statusCode()).isEqualTo(201);
-			String id = json.readTree(signup.body()).path("user").path("id").asText();
+			String id = json.readTree(signup.body()).path("user").path("id").stringValue();
 			assertThat(id).isNotBlank();
 
 			var duplicate = send("/auth/signup", "POST",
@@ -57,7 +56,7 @@ class AccountApiTests {
 			assertThat(signedIn.statusCode()).isEqualTo(200);
 			String oldCookie = cookie(signedIn);
 			String oldAccess = access(signedIn);
-			assertThat(json.readTree(me(oldAccess).body()).path("user").path("id").asText()).isEqualTo(id);
+			assertThat(json.readTree(me(oldAccess).body()).path("user").path("id").stringValue()).isEqualTo(id);
 			assertThat(me(oldAccess + "broken").statusCode()).isEqualTo(401);
 
 			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, "https://evil.test").statusCode())
@@ -96,7 +95,7 @@ class AccountApiTests {
 	}
 
 	private String access(HttpResponse<String> response) {
-		return json.readTree(response.body()).path("accessToken").asText();
+		return json.readTree(response.body()).path("accessToken").stringValue();
 	}
 
 	private HttpResponse<String> send(String path, String method, String body, String token, String cookie, String origin)
