@@ -17,12 +17,12 @@ class UserExceptionHandler {
 	}
 
 	static ResponseEntity<ProblemDetail> response(UserException ex) {
-		ProblemDetail body = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
-		body.setProperty("code", ex.code());
+		ProblemDetail body = ProblemDetail.forStatusAndDetail(ex.getStatus(), ex.getMessage());
+		body.setProperty("code", ex.getCode());
 		body.setProperty("requestId", UUID.randomUUID().toString());
-		ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.status()).cacheControl(CacheControl.noStore());
-		if (ex.retryAfter() != null) {
-			response.header(HttpHeaders.RETRY_AFTER, ex.retryAfter().toString());
+		ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.getStatus()).cacheControl(CacheControl.noStore());
+		if (ex.getRetryAfter() != null) {
+			response.header(HttpHeaders.RETRY_AFTER, ex.getRetryAfter().toString());
 		}
 		return response.body(body);
 	}

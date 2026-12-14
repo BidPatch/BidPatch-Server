@@ -1,7 +1,9 @@
 package com.bidpatch.server.user.service;
 
+import lombok.Getter;
 import org.springframework.http.HttpStatus;
 
+@Getter
 public final class UserException extends RuntimeException {
 	private final HttpStatus status;
 	private final String code;
@@ -17,10 +19,6 @@ public final class UserException extends RuntimeException {
 		this.code = code;
 		this.retryAfter = retryAfter;
 	}
-
-	public HttpStatus status() { return status; }
-	public String code() { return code; }
-	public Long retryAfter() { return retryAfter; }
 
 	public static UserException invalidRequest() {
 		return new UserException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "입력한 내용을 확인해 주세요.");

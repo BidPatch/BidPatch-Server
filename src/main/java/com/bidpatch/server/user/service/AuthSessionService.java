@@ -6,6 +6,7 @@ import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.repository.AuthRefreshTokenRepository;
 import com.bidpatch.server.user.repository.AuthSessionRepository;
 import com.bidpatch.server.user.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,7 @@ import java.util.Base64;
 import java.util.Optional;
 
 @Service
+@RequiredArgsConstructor
 public class AuthSessionService {
 	public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
 	private static final Duration WEB_TTL = Duration.ofDays(7);
@@ -31,13 +33,6 @@ public class AuthSessionService {
 	private final AuthRefreshTokenRepository authRefreshTokenRepository;
 	private final UserRepository userRepository;
 	private final SecureRandom random = new SecureRandom();
-
-	public AuthSessionService(AuthSessionRepository authSessionRepository,
-			AuthRefreshTokenRepository authRefreshTokenRepository, UserRepository userRepository) {
-		this.authSessionRepository = authSessionRepository;
-		this.authRefreshTokenRepository = authRefreshTokenRepository;
-		this.userRepository = userRepository;
-	}
 
 	@Transactional
 	public Grant open(UserSummary account, boolean web) {

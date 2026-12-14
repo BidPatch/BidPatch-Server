@@ -48,7 +48,7 @@ public class AccountRateLimiter {
 		try {
 			return verify.get();
 		} catch (UserException ex) {
-			if ("INVALID_CREDENTIALS".equals(ex.code())) {
+			if ("INVALID_CREDENTIALS".equals(ex.getCode())) {
 				increment(key, 5, Duration.ofMinutes(5));
 			}
 			throw ex;
