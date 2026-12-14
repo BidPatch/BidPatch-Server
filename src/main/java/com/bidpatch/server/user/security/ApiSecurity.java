@@ -1,7 +1,6 @@
 package com.bidpatch.server.user.security;
 
-import com.bidpatch.server.user.service.AuthSessionService;
-import jakarta.servlet.http.HttpServletRequest;
+import com.bidpatch.server.user.repository.RedisTokenRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +12,6 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -26,17 +24,17 @@ import java.util.stream.Stream;
 @Configuration
 class ApiSecurity {
 	@Bean
-	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, AccessTokens accessTokens, AuthSessionService sessions,
+	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, JwtTokens jwtTokens,
+			RedisTokenRepository redisTokenRepository,
 			@Value("${BIDPATCH_API_ORIGINS:}") String apiOrigins,
 			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) throws Exception {
-		var cors = new CorsConfiguration();
+		CorsConfiguration cors = new CorsConfiguration();
 		cors.setAllowedOrigins(Stream.concat(Stream.of(webOrigin), Arrays.stream(apiOrigins.split(",")))
 				.map(String::strip).filter(origin -> !origin.isEmpty() && !origin.equals("*")).distinct().toList());
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-BidPatch-Client"));
-		var corsSource = new UrlBasedCorsConfigurationSource();
+		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+		UrlBasedCorsConfigurationSource corsSource = new UrlBasedCorsConfigurationSource();
 		corsSource.registerCorsConfiguration("/api/v1/**", cors);
-		var resolver = new DefaultBearerTokenResolver();
 
 		return http.securityMatcher("/api/v1/**")
 				.cors(config -> config.configurationSource(corsSource))
@@ -46,20 +44,20 @@ class ApiSecurity {
 				.sessionManagement(config -> config.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(config -> config
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/signup", "/api/v1/auth/login",
-								"/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+								"/api/v1/auth/refresh").permitAll()
 						.anyRequest().authenticated())
 				.oauth2ResourceServer(config -> config
-						.bearerTokenResolver(request -> isWebAuthRequest(request) ? null : resolver.resolve(request))
-						.jwt(jwt -> jwt.decoder(accessTokens::decode).jwtAuthenticationConverter(token -> {
+						.jwt(jwt -> jwt.decoder(jwtTokens::decodeAccess).jwtAuthenticationConverter(token -> {
 							Long userId = Long.valueOf(token.getSubject());
+							String version = token.getClaimAsString("ver");
 							try {
-								if (!sessions.isActive(token.getClaimAsString("sid"), userId)) {
+								if (!redisTokenRepository.hasVersion(userId, version)) {
 									throw new OAuth2AuthenticationException(new OAuth2Error("invalid_token"));
 								}
 							} catch (DataAccessException ex) {
 								throw new OAuth2AuthenticationException(new OAuth2Error("temporarily_unavailable"), ex);
 							}
-							return new JwtAuthenticationToken(token, new AuthenticatedUser(userId), List.of());
+							return new JwtAuthenticationToken(token, new AuthenticatedUser(userId, version), List.of());
 						}))
 						.authenticationEntryPoint((request, response, error) -> {
 							boolean unavailable = error instanceof OAuth2AuthenticationException auth
@@ -78,11 +76,5 @@ class ApiSecurity {
 									""".formatted(status, code, title, UUID.randomUUID()));
 						}))
 				.build();
-	}
-
-	private boolean isWebAuthRequest(HttpServletRequest request) {
-		String path = request.getRequestURI().substring(request.getContextPath().length());
-		return "POST".equals(request.getMethod()) && (path.equals("/api/v1/auth/refresh")
-				|| (path.equals("/api/v1/auth/logout") && "web".equals(request.getHeader("X-BidPatch-Client"))));
 	}
 }

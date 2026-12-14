@@ -20,7 +20,7 @@ Java 21, 저장소의 Gradle Wrapper, MySQL을 사용합니다. MySQL에 `utf8mb
 
 ## 검증과 빌드
 
-컨텍스트 테스트는 같은 환경 변수로 MySQL에 연결합니다. 검증용 스키마를 지정해 실행합니다.
+통합 테스트는 지정한 MySQL 스키마에 연결합니다. 계정 API 테스트는 Docker의 Testcontainers로 Redis를 실행합니다.
 
 ```sh
 ./gradlew test bootJar
@@ -30,9 +30,16 @@ Java 21, 저장소의 Gradle Wrapper, MySQL을 사용합니다. MySQL에 `utf8mb
 
 ## 계정 API 개발 실행
 
-`BIDPATCH_JWT_SECRET`에는 환경별로 생성한 32바이트 이상의 난수를 Base64로 설정합니다.
-`BIDPATCH_WEB_ORIGIN`에는 브라우저 주소의 정확한 출처를 지정합니다.
-Vite 개발 프록시를 쓰는 경우 `http://localhost:5173`과 같이 클라이언트 주소를 사용합니다.
+서버는 회원가입과 로그인에 MySQL을 사용하고, 로그인 이후의 JWT 갱신과 폐기에 Redis를 사용합니다. Redis를 실행하고 아래 환경 변수를 설정합니다.
+
+| 환경 변수 | 기본값 |
+| --- | --- |
+| `BIDPATCH_REDIS_HOST` | `127.0.0.1` |
+| `BIDPATCH_REDIS_PORT` | `6379` |
+| `BIDPATCH_REDIS_PASSWORD` | 빈 값 |
+| `BIDPATCH_REDIS_SSL` | `false` |
+
+`BIDPATCH_JWT_SECRET`에는 환경별로 생성한 32바이트 이상의 난수를 Base64로 설정합니다. `BIDPATCH_WEB_ORIGIN`에는 허용할 웹 출처를 지정하고, 추가 출처는 쉼표로 구분해 `BIDPATCH_API_ORIGINS`에 지정합니다.
 
 ```sh
 export BIDPATCH_JWT_SECRET="$(openssl rand -base64 32)"
@@ -40,7 +47,6 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 ./gradlew bootRun
 ```
 
-배포 시 `prod` 프로필과 환경별 `BIDPATCH_JWT_ISSUER`를 사용합니다.
-웹 인증은 프런트와 같은 HTTPS 출처에서 Spring의 `/api/v1`을 프록시하며 신뢰하는 프록시에 한해서
-원래 요청의 호스트와 스킴을 전달합니다. 개발·CI는 서명키 없이 기동할 수 있으며 이때 로그인과
-갱신은 `503`을 반환합니다.
+로그인은 액세스 JWT와 리프레시 JWT, 액세스 만료 시각을 JSON으로 반환합니다. 갱신은 본문의 `refreshToken`을 검증해 액세스 JWT만 다시 발급합니다. 로그아웃과 내 계정 조회는 액세스 JWT를 Bearer 헤더에 넣습니다. 로그아웃하면 해당 계정의 리프레시 토큰과 액세스 토큰이 모두 폐기됩니다.
+
+배포 시 `prod` 프로필과 환경별 `BIDPATCH_JWT_ISSUER`를 사용합니다. 개발·CI는 서명키 없이 기동할 수 있으며 이때 로그인과 갱신은 `503`을 반환합니다. Redis 인증으로 전환할 때 기존 로그인 사용자는 다시 로그인합니다.
