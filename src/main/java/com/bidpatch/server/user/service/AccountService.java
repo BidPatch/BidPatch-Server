@@ -38,7 +38,7 @@ public class AccountService {
 		String normalized = normalizeEmail(email);
 		String displayName = name == null ? "" : name.strip();
 		if (displayName.isEmpty() || displayName.codePointCount(0, displayName.length()) > 120
-				|| !validPasswordLength(password, 15)) {
+				|| !validPasswordLength(password, 8)) {
 			throw AccountException.invalidRequest();
 		}
 		if (users.existsByEmail(normalized)) {

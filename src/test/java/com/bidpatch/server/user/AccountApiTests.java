@@ -33,11 +33,17 @@ class AccountApiTests {
 	@Test
 	void registersAuthenticatesRotatesAndRevokesTheCorrectSession() throws Exception {
 		String email = UUID.randomUUID() + "@example.test";
-		String password = "test passphrase 123";
+		String password = "Test-123";
 		String login = """
 				{"email":"%s","password":"%s"}
 				""".formatted(email, password);
 		try {
+			var tooShort = send("/auth/signup", "POST", """
+					{"name":"테스트","email":"%s","password":"Test-12"}
+					""".formatted(email), null, null, null);
+			assertThat(tooShort.statusCode()).isEqualTo(400);
+			assertThat(json.readTree(tooShort.body()).path("code").stringValue()).isEqualTo("INVALID_REQUEST");
+
 			var signup = send("/auth/signup", "POST", """
 					{"name":"테스트","email":" %s ","password":"%s"}
 					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null, null);
