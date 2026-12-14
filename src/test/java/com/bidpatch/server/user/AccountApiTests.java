@@ -71,6 +71,7 @@ class AccountApiTests {
 			String oldAccess = access(signedIn);
 			assertThat(json.readTree(signedIn.body()).path("user")).isEqualTo(signedUpUser);
 			assertThat(json.readTree(me(oldAccess).body()).path("user")).isEqualTo(signedUpUser);
+			assertThat(send("/users/me", "GET", null, null, oldCookie, null).statusCode()).isEqualTo(401);
 			assertThat(me(oldAccess + "broken").statusCode()).isEqualTo(401);
 
 			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, "https://evil.test").statusCode())

@@ -71,8 +71,8 @@ public class UserService {
 						"이메일 또는 비밀번호를 확인해 주세요."));
 	}
 
-	public UserSummary getMe(Long id) {
-		return userRepository.findById(id).map(UserSummary::from).orElseThrow(UserException::authRequired);
+	public UserSummary getUserSummary(Long userId) {
+		return userRepository.findById(userId).map(UserSummary::from).orElseThrow(UserException::authRequired);
 	}
 
 	private String normalizeEmail(String input) {

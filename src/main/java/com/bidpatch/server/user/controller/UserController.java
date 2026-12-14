@@ -7,7 +7,6 @@ import com.bidpatch.server.user.dto.SignupRequest;
 import com.bidpatch.server.user.dto.SignupResponse;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AccessTokens;
-import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
 import com.bidpatch.server.user.service.AuthSessionService;
 import com.bidpatch.server.user.service.UserException;
@@ -107,9 +106,9 @@ class UserController {
 	}
 
 	@GetMapping("/users/me")
-	ResponseEntity<MeResponse> me(@User AuthenticatedUser user) {
+	ResponseEntity<MeResponse> me(@User UserSummary user) {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-				.body(new MeResponse(userService.getMe(user.userId())));
+				.body(new MeResponse(user));
 	}
 
 	@ExceptionHandler(RejectedRefresh.class)
