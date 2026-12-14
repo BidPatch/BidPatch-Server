@@ -27,3 +27,20 @@ Java 21, 저장소의 Gradle Wrapper, MySQL을 사용합니다. MySQL에 `utf8mb
 ```
 
 실행 가능한 JAR은 `build/libs`에 생성됩니다.
+
+## 계정 API 개발 실행
+
+`BIDPATCH_JWT_SECRET`에는 환경별로 생성한 32바이트 이상의 난수를 Base64로 설정합니다.
+`BIDPATCH_WEB_ORIGIN`에는 브라우저 주소의 정확한 출처를 지정합니다.
+Vite 개발 프록시를 쓰는 경우 `http://localhost:5173`과 같이 클라이언트 주소를 사용합니다.
+
+```sh
+export BIDPATCH_JWT_SECRET="$(openssl rand -base64 32)"
+export BIDPATCH_WEB_ORIGIN=http://localhost:5173
+./gradlew bootRun
+```
+
+배포 시 `prod` 프로필과 환경별 `BIDPATCH_JWT_ISSUER`를 사용합니다.
+웹 인증은 프런트와 같은 HTTPS 출처에서 Spring의 `/api/v1`을 프록시하며 신뢰하는 프록시에 한해서
+원래 요청의 호스트와 스킴을 전달합니다. 개발·CI는 서명키 없이 기동할 수 있으며 이때 로그인과
+갱신은 `503`을 반환합니다.
