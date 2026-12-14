@@ -12,7 +12,7 @@ import com.bidpatch.server.user.security.User;
 import com.bidpatch.server.user.service.AuthSessionService;
 import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
-import jakarta.servlet.http.HttpServletRequest;
+import com.bidpatch.server.user.web.ClientIp;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -56,28 +57,30 @@ class UserController {
 
 	@PostMapping("/auth/signup")
 	@ResponseStatus(HttpStatus.CREATED)
-	SignupResponse signup(@RequestBody SignupRequest signupRequest, HttpServletRequest request) {
+	SignupResponse signup(@RequestBody SignupRequest signupRequest, @ClientIp String clientIp) {
 		UserSummary user = userService.signup(signupRequest.name(), signupRequest.email(), signupRequest.password(),
-				request.getRemoteAddr());
+				clientIp);
 		return new SignupResponse(user);
 	}
 
 	@PostMapping("/auth/login")
-	ResponseEntity<SessionResponse> login(@RequestBody LoginRequest loginRequest, HttpServletRequest request) {
-		boolean web = webMode(request);
+	ResponseEntity<SessionResponse> login(@RequestBody LoginRequest loginRequest, @ClientIp String clientIp,
+			@RequestHeader(name = WEB_HEADER, required = false) String client,
+			@RequestHeader(name = HttpHeaders.ORIGIN, required = false) String origin) {
+		boolean web = "web".equals(client);
 		if (web) {
-			requireWebOrigin(request);
+			requireWebOrigin(client, origin);
 		}
 		accessTokens.requireConfigured();
-		UserSummary user = userService.authenticate(loginRequest.email(), loginRequest.password(),
-				request.getRemoteAddr());
+		UserSummary user = userService.authenticate(loginRequest.email(), loginRequest.password(), clientIp);
 		return response(authSessionService.open(user, web));
 	}
 
 	@PostMapping("/auth/refresh")
 	ResponseEntity<SessionResponse> refresh(@CookieValue(name = COOKIE, required = false) String cookie,
-			HttpServletRequest request) {
-		requireWebOrigin(request);
+			@RequestHeader(name = WEB_HEADER, required = false) String client,
+			@RequestHeader(name = HttpHeaders.ORIGIN, required = false) String origin) {
+		requireWebOrigin(client, origin);
 		accessTokens.requireConfigured();
 		Optional<AuthSessionService.Grant> grant = authSessionService.rotate(cookie);
 		if (grant.isEmpty()) {
@@ -88,9 +91,11 @@ class UserController {
 
 	@PostMapping("/auth/logout")
 	ResponseEntity<Void> logout(@CookieValue(name = COOKIE, required = false) String cookie,
-			HttpServletRequest request, JwtAuthenticationToken authentication) {
-		if (webMode(request)) {
-			requireWebOrigin(request);
+			@RequestHeader(name = WEB_HEADER, required = false) String client,
+			@RequestHeader(name = HttpHeaders.ORIGIN, required = false) String origin,
+			JwtAuthenticationToken authentication) {
+		if ("web".equals(client)) {
+			requireWebOrigin(client, origin);
 			authSessionService.revokeByRefresh(cookie);
 			return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, clearCookie()).build();
 		}
@@ -125,12 +130,8 @@ class UserController {
 		return builder.body(session);
 	}
 
-	private boolean webMode(HttpServletRequest request) {
-		return "web".equals(request.getHeader(WEB_HEADER));
-	}
-
-	private void requireWebOrigin(HttpServletRequest request) {
-		if (webOrigin.isBlank() || !webMode(request) || !webOrigin.equals(request.getHeader(HttpHeaders.ORIGIN))) {
+	private void requireWebOrigin(String client, String origin) {
+		if (webOrigin.isBlank() || !"web".equals(client) || !webOrigin.equals(origin)) {
 			throw new UserException(HttpStatus.FORBIDDEN, "AUTH_ORIGIN_NOT_ALLOWED", "허용된 웹 요청이 아닙니다.");
 		}
 	}

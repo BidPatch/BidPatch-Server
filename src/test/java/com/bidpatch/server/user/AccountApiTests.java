@@ -72,6 +72,7 @@ class AccountApiTests {
 
 			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, "https://evil.test").statusCode())
 					.isEqualTo(403);
+			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, null).statusCode()).isEqualTo(403);
 			HttpResponse<String> refreshed = send("/auth/refresh", "POST", null, null, oldCookie, ORIGIN);
 			assertThat(refreshed.statusCode()).isEqualTo(200);
 			assertThat(cookie(refreshed)).isNotEqualTo(oldCookie);
