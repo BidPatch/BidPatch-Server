@@ -2,4 +2,4 @@ package com.bidpatch.server.user.dto;
 
 import java.time.Instant;
 
-public record SessionResponse(UserResponse.Account user, String accessToken, Instant expiresAt) {}
+public record SessionResponse(UserSummary user, String accessToken, Instant expiresAt) {}

@@ -2,7 +2,7 @@ package com.bidpatch.server.user.service;
 
 import com.bidpatch.server.user.domain.AuthRefreshToken;
 import com.bidpatch.server.user.domain.AuthSession;
-import com.bidpatch.server.user.dto.UserResponse;
+import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.repository.AuthRefreshTokenRepository;
 import com.bidpatch.server.user.repository.AuthSessionRepository;
 import com.bidpatch.server.user.repository.UserRepository;
@@ -25,7 +25,7 @@ public class AuthSessionService {
 	public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
 	private static final Duration WEB_TTL = Duration.ofDays(7);
 
-	public record Grant(UserResponse.Account user, String sessionId, Instant sessionExpiresAt, String refreshToken) {}
+	public record Grant(UserSummary user, String sessionId, Instant sessionExpiresAt, String refreshToken) {}
 
 	private final AuthSessionRepository authSessionRepository;
 	private final AuthRefreshTokenRepository authRefreshTokenRepository;
@@ -40,7 +40,7 @@ public class AuthSessionService {
 	}
 
 	@Transactional
-	public Grant open(UserResponse.Account account, boolean web) {
+	public Grant open(UserSummary account, boolean web) {
 		Instant expiresAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(web ? WEB_TTL : ACCESS_TTL);
 		var session = authSessionRepository.save(new AuthSession(userRepository.getReferenceById(Long.valueOf(account.id())), expiresAt, web));
 		return new Grant(account, session.getId(), expiresAt, web ? issueRefresh(session) : null);
@@ -62,7 +62,7 @@ public class AuthSessionService {
 			return Optional.empty();
 		}
 		session.rotate();
-		var account = UserResponse.from(session.getUser()).user();
+		var account = UserSummary.from(session.getUser());
 		return Optional.of(new Grant(account, session.getId(), session.getExpiresAt(), issueRefresh(session)));
 	}
 

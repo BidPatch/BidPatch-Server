@@ -1,35 +1,50 @@
 package com.bidpatch.server.user.controller;
 
+import com.bidpatch.server.user.dto.LoginRequest;
+import com.bidpatch.server.user.dto.MeResponse;
 import com.bidpatch.server.user.dto.SessionResponse;
-import com.bidpatch.server.user.dto.UserResponse;
+import com.bidpatch.server.user.dto.SignupRequest;
+import com.bidpatch.server.user.dto.SignupResponse;
 import com.bidpatch.server.user.security.AccessTokens;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
-import com.bidpatch.server.user.service.*;
+import com.bidpatch.server.user.service.AuthSessionService;
+import com.bidpatch.server.user.service.UserException;
+import com.bidpatch.server.user.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Duration;
 import java.time.Instant;
 
 @RestController
 @RequestMapping("/api/v1")
-class LoginController {
+class UserController {
 	private static final String COOKIE = "__Secure-bidpatch-refresh";
 	private static final String WEB_HEADER = "X-BidPatch-Client";
 	private static final String AUTH_PATH = "/api/v1/auth";
-
-	private record LoginRequest(String email, String password) {}
 
 	private final UserService userService;
 	private final AuthSessionService authSessionService;
 	private final AccessTokens accessTokens;
 	private final String webOrigin;
 
-	LoginController(UserService userService, AuthSessionService authSessionService, AccessTokens accessTokens,
+	UserController(UserService userService, AuthSessionService authSessionService, AccessTokens accessTokens,
 			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) {
 		this.userService = userService;
 		this.authSessionService = authSessionService;
@@ -37,15 +52,23 @@ class LoginController {
 		this.webOrigin = webOrigin;
 	}
 
+	@PostMapping("/auth/signup")
+	@ResponseStatus(HttpStatus.CREATED)
+	SignupResponse signup(@RequestBody SignupRequest signupRequest, HttpServletRequest request) {
+		var user = userService.signup(signupRequest.name(), signupRequest.email(), signupRequest.password(),
+				request.getRemoteAddr());
+		return new SignupResponse(user);
+	}
+
 	@PostMapping("/auth/login")
-	ResponseEntity<SessionResponse> login(@RequestBody LoginRequest login, HttpServletRequest request) {
+	ResponseEntity<SessionResponse> login(@RequestBody LoginRequest loginRequest, HttpServletRequest request) {
 		boolean web = webMode(request);
 		if (web) {
 			requireWebOrigin(request);
 		}
 		accessTokens.requireConfigured();
-		var account = userService.authenticate(login.email(), login.password(), request.getRemoteAddr());
-		return response(authSessionService.open(account.user(), web));
+		var user = userService.authenticate(loginRequest.email(), loginRequest.password(), request.getRemoteAddr());
+		return response(authSessionService.open(user, web));
 	}
 
 	@PostMapping("/auth/refresh")
@@ -76,8 +99,9 @@ class LoginController {
 	}
 
 	@GetMapping("/users/me")
-	ResponseEntity<UserResponse> me(@User AuthenticatedUser user) {
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(userService.getMe(user.userId()));
+	ResponseEntity<MeResponse> me(@User AuthenticatedUser user) {
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+				.body(new MeResponse(userService.getMe(user.userId())));
 	}
 
 	@ExceptionHandler(RejectedRefresh.class)

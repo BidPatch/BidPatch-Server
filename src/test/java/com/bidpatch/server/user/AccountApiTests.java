@@ -48,8 +48,11 @@ class AccountApiTests {
 					{"name":"테스트","email":" %s ","password":"%s"}
 					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null, null);
 			assertThat(signup.statusCode()).isEqualTo(201);
-			String id = json.readTree(signup.body()).path("user").path("id").stringValue();
+			var signedUpUser = json.readTree(signup.body()).path("user");
+			String id = signedUpUser.path("id").stringValue();
 			assertThat(id).isNotBlank();
+			assertThat(signedUpUser.path("name").stringValue()).isEqualTo("테스트");
+			assertThat(signedUpUser.path("email").stringValue()).isEqualTo(email);
 
 			var duplicate = send("/auth/signup", "POST",
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
@@ -62,7 +65,8 @@ class AccountApiTests {
 			assertThat(signedIn.statusCode()).isEqualTo(200);
 			String oldCookie = cookie(signedIn);
 			String oldAccess = access(signedIn);
-			assertThat(json.readTree(me(oldAccess).body()).path("user").path("id").stringValue()).isEqualTo(id);
+			assertThat(json.readTree(signedIn.body()).path("user")).isEqualTo(signedUpUser);
+			assertThat(json.readTree(me(oldAccess).body()).path("user")).isEqualTo(signedUpUser);
 			assertThat(me(oldAccess + "broken").statusCode()).isEqualTo(401);
 
 			assertThat(send("/auth/refresh", "POST", null, null, oldCookie, "https://evil.test").statusCode())
