@@ -13,6 +13,10 @@ import java.util.UUID;
 class AccountErrorHandler {
 	@ExceptionHandler(AccountException.class)
 	ResponseEntity<ProblemDetail> handle(AccountException ex) {
+		return response(ex);
+	}
+
+	static ResponseEntity<ProblemDetail> response(AccountException ex) {
 		ProblemDetail body = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
 		body.setProperty("code", ex.code());
 		body.setProperty("requestId", UUID.randomUUID().toString());
