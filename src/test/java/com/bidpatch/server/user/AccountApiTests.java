@@ -59,8 +59,11 @@ class AccountApiTests {
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
 					null, null, null);
 			assertThat(duplicate.statusCode()).isEqualTo(409);
-			assertThat(send("/auth/login", "POST", login.replace(password, "wrong password"), null, null, null)
-					.statusCode()).isEqualTo(401);
+			for (int attempt = 0; attempt < 31; attempt++) {
+				HttpResponse<String> deniedLogin = send("/auth/login", "POST",
+						login.replace(password, "wrong password"), null, null, null);
+				assertThat(deniedLogin.statusCode()).isEqualTo(401);
+			}
 
 			HttpResponse<String> signedIn = send("/auth/login", "POST", login, null, null, ORIGIN);
 			assertThat(signedIn.statusCode()).isEqualTo(200);
@@ -90,6 +93,14 @@ class AccountApiTests {
 			assertThat(me(access(bearer)).statusCode()).isEqualTo(200);
 			assertThat(send("/auth/logout", "POST", null, access(bearer), null, null).statusCode()).isEqualTo(204);
 			assertThat(me(access(bearer)).statusCode()).isEqualTo(401);
+
+			// Signup still counts attempts from this client independently of login.
+			String signupRetry = "{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}";
+			assertThat(send("/auth/signup", "POST", signupRetry, null, null, null).statusCode()).isEqualTo(409);
+			assertThat(send("/auth/signup", "POST", signupRetry, null, null, null).statusCode()).isEqualTo(409);
+			HttpResponse<String> limitedSignup = send("/auth/signup", "POST", signupRetry, null, null, null);
+			assertThat(limitedSignup.statusCode()).isEqualTo(429);
+			assertThat(limitedSignup.headers().firstValue("Retry-After")).isPresent();
 		} finally {
 			jdbc.update("delete from auth_sessions where user_id in (select id from users where email = ?)", email);
 			jdbc.update("delete from users where email = ?", email);

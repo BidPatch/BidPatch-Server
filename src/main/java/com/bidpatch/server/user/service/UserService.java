@@ -23,20 +23,20 @@ public class UserService {
 	private final UserRepository userRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final Validator validator;
-	private final AccountRateLimiter accountRateLimiter;
+	private final SignupRateLimiter signupRateLimiter;
 	private final String dummyHash;
 
 	public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder, Validator validator,
-			AccountRateLimiter accountRateLimiter) {
+			SignupRateLimiter signupRateLimiter) {
 		this.userRepository = userRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.validator = validator;
-		this.accountRateLimiter = accountRateLimiter;
+		this.signupRateLimiter = signupRateLimiter;
 		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
 	public UserSummary signup(String name, String email, String password, String address) {
-		accountRateLimiter.signup(address);
+		signupRateLimiter.check(address);
 		String normalized = normalizeEmail(email);
 		String displayName = name == null ? "" : name.strip();
 		if (displayName.isEmpty() || displayName.codePointCount(0, displayName.length()) > 120
@@ -59,18 +59,16 @@ public class UserService {
 		}
 	}
 
-	public UserSummary authenticate(String email, String password, String address) {
+	public UserSummary authenticate(String email, String password) {
 		String normalized = normalizeEmail(email);
 		if (!validPasswordLength(password, 1)) {
 			throw UserException.invalidRequest();
 		}
-		return accountRateLimiter.login(address, normalized, () -> {
-			Optional<User> user = userRepository.findByEmail(normalized);
-			boolean matches = passwordEncoder.matches(password, user.map(User::getPasswordHash).orElse(dummyHash));
-			return user.filter(account -> matches).map(UserSummary::from)
-					.orElseThrow(() -> new UserException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
-							"이메일 또는 비밀번호를 확인해 주세요."));
-		});
+		Optional<User> user = userRepository.findByEmail(normalized);
+		boolean matches = passwordEncoder.matches(password, user.map(User::getPasswordHash).orElse(dummyHash));
+		return user.filter(account -> matches).map(UserSummary::from)
+				.orElseThrow(() -> new UserException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
+						"이메일 또는 비밀번호를 확인해 주세요."));
 	}
 
 	public UserSummary getMe(Long id) {

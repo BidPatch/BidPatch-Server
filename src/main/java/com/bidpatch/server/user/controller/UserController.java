@@ -12,7 +12,7 @@ import com.bidpatch.server.user.security.User;
 import com.bidpatch.server.user.service.AuthSessionService;
 import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
-import com.bidpatch.server.user.web.ClientIp;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -57,14 +57,14 @@ class UserController {
 
 	@PostMapping("/auth/signup")
 	@ResponseStatus(HttpStatus.CREATED)
-	SignupResponse signup(@RequestBody SignupRequest signupRequest, @ClientIp String clientIp) {
+	SignupResponse signup(@RequestBody SignupRequest signupRequest, HttpServletRequest request) {
 		UserSummary user = userService.signup(signupRequest.name(), signupRequest.email(), signupRequest.password(),
-				clientIp);
+				request.getRemoteAddr());
 		return new SignupResponse(user);
 	}
 
 	@PostMapping("/auth/login")
-	ResponseEntity<SessionResponse> login(@RequestBody LoginRequest loginRequest, @ClientIp String clientIp,
+	ResponseEntity<SessionResponse> login(@RequestBody LoginRequest loginRequest,
 			@RequestHeader(name = WEB_HEADER, required = false) String client,
 			@RequestHeader(name = HttpHeaders.ORIGIN, required = false) String origin) {
 		boolean web = "web".equals(client);
@@ -72,7 +72,7 @@ class UserController {
 			requireWebOrigin(client, origin);
 		}
 		accessTokens.requireConfigured();
-		UserSummary user = userService.authenticate(loginRequest.email(), loginRequest.password(), clientIp);
+		UserSummary user = userService.authenticate(loginRequest.email(), loginRequest.password());
 		return response(authSessionService.open(user, web));
 	}
 
