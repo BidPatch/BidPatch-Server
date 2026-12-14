@@ -110,6 +110,12 @@ public class NoticeImportItem {
 		return reasonCode;
 	}
 
+	public void finish(Outcome result, Long trackedNoticeId, String reasonCode) {
+		this.outcome = Objects.requireNonNull(result);
+		this.trackedNoticeId = trackedNoticeId;
+		this.reasonCode = reasonCode;
+	}
+
 	public enum Outcome {
 		TRACKED, ALREADY_TRACKED, SKIPPED_ENDED, UNVERIFIED, FAILED
 	}

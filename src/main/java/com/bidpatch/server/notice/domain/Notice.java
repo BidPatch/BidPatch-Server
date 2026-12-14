@@ -106,6 +106,12 @@ public class Notice {
 		return lastContentVerifiedAt;
 	}
 
+	public void updatePublicStatus(ProcurementRoute route, Status status, Instant now) {
+		procurementRoute = Objects.requireNonNull(route);
+		this.status = Objects.requireNonNull(status);
+		lastStatusCheckedAt = Objects.requireNonNull(now);
+	}
+
 	public enum ProcurementRoute {
 		SERVICE, GOODS, WORKS, FOREIGN
 	}
