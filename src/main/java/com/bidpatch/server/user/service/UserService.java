@@ -2,12 +2,14 @@ package com.bidpatch.server.user.service;
 
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.dto.LoginRequest;
-import com.bidpatch.server.user.dto.SessionResponse;
+import com.bidpatch.server.user.dto.LoginResponse;
+import com.bidpatch.server.user.dto.RefreshTokenRequest;
+import com.bidpatch.server.user.dto.RefreshTokenResponse;
 import com.bidpatch.server.user.dto.SignupRequest;
 import com.bidpatch.server.user.dto.SignupResponse;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.repository.UserRepository;
-import com.bidpatch.server.user.security.AccessTokens;
+import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.AccountAuthenticationConfiguration.AccountPrincipal;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
@@ -23,14 +25,10 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
 import java.util.Locale;
-import java.util.Optional;
 
 @Service
 public class UserService {
-
-	public record IssuedSession(SessionResponse response, String refreshToken, Instant sessionExpiresAt) {}
 
 	private record EmailInput(@NotBlank @Email String value) {}
 
@@ -38,19 +36,17 @@ public class UserService {
 	private final PasswordEncoder passwordEncoder;
 	private final Validator validator;
 	private final SignupRateLimiter signupRateLimiter;
-	private final AuthSessionService authSessionService;
-	private final AccessTokens accessTokens;
+	private final AuthTokenService authTokenService;
 	private final AuthenticationManager accountAuthenticationManager;
 
 	public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder, Validator validator,
-			SignupRateLimiter signupRateLimiter, AuthSessionService authSessionService, AccessTokens accessTokens,
+			SignupRateLimiter signupRateLimiter, AuthTokenService authTokenService,
 			AuthenticationManager accountAuthenticationManager) {
 		this.userRepository = userRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.validator = validator;
 		this.signupRateLimiter = signupRateLimiter;
-		this.authSessionService = authSessionService;
-		this.accessTokens = accessTokens;
+		this.authTokenService = authTokenService;
 		this.accountAuthenticationManager = accountAuthenticationManager;
 	}
 
@@ -79,19 +75,17 @@ public class UserService {
 		}
 	}
 
-	public IssuedSession login(LoginRequest request, boolean webClient) {
-		accessTokens.requireConfigured();
+	public LoginResponse login(LoginRequest request) {
 		UserSummary user = authenticate(request.email(), request.password());
-		return issueSession(authSessionService.open(user, webClient));
+		return authTokenService.issueTokens(Long.valueOf(user.id()));
 	}
 
-	public Optional<IssuedSession> refresh(String refreshToken) {
-		accessTokens.requireConfigured();
-		return authSessionService.rotate(refreshToken).map(this::issueSession);
+	public RefreshTokenResponse refresh(RefreshTokenRequest request) {
+		return authTokenService.refreshAccessToken(request.refreshToken());
 	}
 
-	private IssuedSession issueSession(AuthSessionService.Grant grant) {
-		return new IssuedSession(accessTokens.issue(grant), grant.refreshToken(), grant.sessionExpiresAt());
+	public void logout(AuthenticatedUser user) {
+		authTokenService.revokeTokens(user.userId(), user.sessionVersion());
 	}
 
 	private UserSummary authenticate(String email, String password) {

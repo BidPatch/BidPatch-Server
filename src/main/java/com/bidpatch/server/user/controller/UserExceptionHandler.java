@@ -13,14 +13,13 @@ import java.util.UUID;
 class UserExceptionHandler {
 	@ExceptionHandler(UserException.class)
 	ResponseEntity<ProblemDetail> handle(UserException ex) {
-		return response(ex);
-	}
-
-	static ResponseEntity<ProblemDetail> response(UserException ex) {
 		ProblemDetail body = ProblemDetail.forStatusAndDetail(ex.getStatus(), ex.getMessage());
 		body.setProperty("code", ex.getCode());
 		body.setProperty("requestId", UUID.randomUUID().toString());
 		ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.getStatus()).cacheControl(CacheControl.noStore());
+		if ("AUTH_REQUIRED".equals(ex.getCode())) {
+			response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+		}
 		if (ex.getRetryAfter() != null) {
 			response.header(HttpHeaders.RETRY_AFTER, ex.getRetryAfter().toString());
 		}
