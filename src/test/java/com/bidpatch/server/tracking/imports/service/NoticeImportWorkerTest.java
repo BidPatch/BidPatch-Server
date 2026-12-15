@@ -8,20 +8,20 @@ import com.bidpatch.server.notice.g2b.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedAttachment;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
-import com.bidpatch.server.notice.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.repository.NoticeRepository;
-import com.bidpatch.server.notice.repository.NoticeVersionRepository;
 import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
+import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
+import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
+import com.bidpatch.server.tracking.imports.dto.NoticeImportCandidateRequest;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportItemRepository;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportRepository;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import com.bidpatch.server.user.domain.User;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
+import com.bidpatch.server.user.repository.UserRepository;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -262,8 +262,8 @@ class NoticeImportWorkerTest {
 
 	@Test
 	void idempotentStartReturnsAnExistingJobAndRejectsDifferentCandidates() {
-		EntityManager entities = mock(EntityManager.class);
-		when(entities.find(User.class, 2L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(mock(User.class));
+		UserRepository userRepository = mock(UserRepository.class);
+		when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(mock(User.class)));
 		when(client.isConfigured()).thenReturn(true);
 		when(imports.findByUserIdAndIdempotencyKey(2L, "request-key")).thenReturn(Optional.empty());
 		ArgumentCaptor<NoticeImport> created = ArgumentCaptor.forClass(NoticeImport.class);
@@ -272,15 +272,16 @@ class NoticeImportWorkerTest {
 			ReflectionTestUtils.setField(job, "id", 401L);
 			return job;
 		}).when(imports).save(any(NoticeImport.class));
-		NoticeImportService service = new NoticeImportService(imports, items, entities, client);
-		List<NoticeImportService.Candidate> candidates = List.of(new NoticeImportService.Candidate("R26BK01503660", "001"));
-		assertThat(service.start(2L, "request-key", candidates).importId()).isEqualTo(401L);
+		NoticeImportService service = new NoticeImportService(imports, items, userRepository, client);
+		List<NoticeImportCandidateRequest> candidates = List.of(new NoticeImportCandidateRequest("R26BK01503660", "001"));
+		assertThat(service.createNoticeImport(2L, "request-key", candidates).importId()).isEqualTo("401");
 		verify(imports).save(created.capture());
 		when(imports.findByUserIdAndIdempotencyKey(2L, "request-key")).thenReturn(Optional.of(created.getValue()));
-		assertThat(service.start(2L, "request-key", candidates).importId()).isEqualTo(401L);
-		assertThatThrownBy(() -> service.start(2L, "request-key",
-				List.of(new NoticeImportService.Candidate("R26BK01503660", "002"))))
-				.isInstanceOf(NoticeImportService.IdempotencyConflictException.class);
+		assertThat(service.createNoticeImport(2L, "request-key", candidates).importId()).isEqualTo("401");
+		assertThatThrownBy(() -> service.createNoticeImport(2L, "request-key",
+				List.of(new NoticeImportCandidateRequest("R26BK01503660", "002"))))
+				.isInstanceOf(NoticeImportException.class)
+				.extracting("code").isEqualTo("IDEMPOTENCY_KEY_CONFLICT");
 		verify(imports).save(any(NoticeImport.class));
 	}
 
