@@ -1,12 +1,49 @@
 package com.bidpatch.server.tracking.repository;
 
+import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface TrackedNoticeRepository extends JpaRepository<TrackedNotice, Long> {
+
 	List<TrackedNotice> findByUserIdAndUntrackedAtIsNullOrderByTrackedAtDescIdDesc(Long userId);
+
 	Optional<TrackedNotice> findByIdAndUserIdAndUntrackedAtIsNull(Long id, Long userId);
+
 	Optional<TrackedNotice> findByUserIdAndNoticeId(Long userId, Long noticeId);
+
+	@Query("""
+			select new com.bidpatch.server.tracking.repository.OwnedTrackedNotice(t, n)
+			from TrackedNotice t, Notice n
+			where t.noticeId = n.id
+			  and t.userId = :userId
+			  and t.untrackedAt is null
+			  and (:status is null or n.status = :status)
+			  and (:cursor is null or t.id < :cursor)
+			order by t.id desc
+			""")
+	List<OwnedTrackedNotice> findOwnedActive(
+			@Param("userId") Long userId,
+			@Param("status") Notice.Status status,
+			@Param("cursor") Long cursor,
+			Pageable pageable
+	);
+
+	@Query("""
+			select new com.bidpatch.server.tracking.repository.OwnedTrackedNotice(t, n)
+			from TrackedNotice t, Notice n
+			where t.noticeId = n.id
+			  and t.userId = :userId
+			  and t.untrackedAt is null
+			  and t.id = :trackedNoticeId
+			""")
+	Optional<OwnedTrackedNotice> findOwnedActiveById(
+			@Param("userId") Long userId,
+			@Param("trackedNoticeId") Long trackedNoticeId
+	);
 }
