@@ -2,10 +2,12 @@ package com.bidpatch.server.tracking.repository;
 
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -16,6 +18,13 @@ public interface TrackedNoticeRepository extends JpaRepository<TrackedNotice, Lo
 	Optional<TrackedNotice> findByIdAndUserIdAndUntrackedAtIsNull(Long id, Long userId);
 
 	Optional<TrackedNotice> findByUserIdAndNoticeId(Long userId, Long noticeId);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select t from TrackedNotice t where t.id = :id and t.userId = :userId")
+	Optional<TrackedNotice> findByIdAndUserIdForUpdate(
+			@Param("id") Long id,
+			@Param("userId") Long userId
+	);
 
 	@Query("""
 			select new com.bidpatch.server.tracking.repository.OwnedTrackedNotice(t, n)

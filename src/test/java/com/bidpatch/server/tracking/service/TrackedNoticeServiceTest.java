@@ -1,6 +1,7 @@
 package com.bidpatch.server.tracking.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -31,6 +32,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class TrackedNoticeServiceTest {
@@ -154,6 +156,31 @@ class TrackedNoticeServiceTest {
 			Files.deleteIfExists(symlink);
 			Files.deleteIfExists(outside);
 		}
+	}
+
+	@Test
+	void untracksOwnedNoticeIdempotentlyAndRejectsMissingOrForeignTracking() {
+		TrackedNotice active = trackedNotice(20L, 1L, 10L);
+		Instant previouslyUntrackedAt = Instant.parse("2026-12-14T10:00:00Z");
+		TrackedNotice alreadyUntracked = new TrackedNotice(1L, 11L, NOW, previouslyUntrackedAt);
+		ReflectionTestUtils.setField(alreadyUntracked, "id", 21L);
+		when(trackedNoticeRepository.findByIdAndUserIdForUpdate(20L, 1L)).thenReturn(Optional.of(active));
+		when(trackedNoticeRepository.findByIdAndUserIdForUpdate(21L, 1L)).thenReturn(Optional.of(alreadyUntracked));
+		when(trackedNoticeRepository.findByIdAndUserIdForUpdate(20L, 2L)).thenReturn(Optional.empty());
+
+		service().untrackTrackedNotice(1L, 20L);
+		assertThat(active.getUntrackedAt()).isNotNull();
+
+		service().untrackTrackedNotice(1L, 21L);
+		assertThat(alreadyUntracked.getUntrackedAt()).isEqualTo(previouslyUntrackedAt);
+
+		assertThatThrownBy(() -> service().untrackTrackedNotice(2L, 20L))
+				.isInstanceOf(TrackedNoticeException.class)
+				.satisfies(error -> {
+					TrackedNoticeException exception = (TrackedNoticeException) error;
+					assertThat(exception.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
+					assertThat(exception.getCode()).isEqualTo("RESOURCE_NOT_FOUND");
+				});
 	}
 
 	private TrackedNoticeService service() {
