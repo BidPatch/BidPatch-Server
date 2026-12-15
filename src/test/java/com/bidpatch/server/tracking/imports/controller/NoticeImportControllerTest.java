@@ -12,23 +12,28 @@ import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService;
 import com.bidpatch.server.user.security.AuthenticatedUser;
-import com.bidpatch.server.user.security.User;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.MethodParameter;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.bind.support.WebDataBinderFactory;
-import org.springframework.web.context.request.NativeWebRequest;
-import org.springframework.web.method.support.HandlerMethodArgumentResolver;
-import org.springframework.web.method.support.ModelAndViewContainer;
 
 class NoticeImportControllerTest {
 
+	@AfterEach
+	void clearAuthentication() {
+		SecurityContextHolder.clearContext();
+	}
+
 	@Test
 	void acceptsAnExtensionRequestAndReturnsAStringImportId() throws Exception {
+		authenticateAs(17L);
 		mvc().perform(post(NoticeImportController.PATH).header("Idempotency-Key", "demo-import-key")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
@@ -43,19 +48,28 @@ class NoticeImportControllerTest {
 
 	@Test
 	void returnsAnOwnedPartialResultWithAStringTrackedIdAndPublicFailure() throws Exception {
-		mvc().perform(get(NoticeImportController.PATH + "/42"))
+		MockMvc mvc = mvc();
+		authenticateAs(17L);
+		mvc.perform(get(NoticeImportController.PATH + "/42"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("PARTIAL_FAILED"))
 				.andExpect(jsonPath("$.items[0].officialRevision").value("001"))
 				.andExpect(jsonPath("$.items[0].trackedNoticeId").isString())
 				.andExpect(jsonPath("$.items[0].trackedNoticeId").value("7"))
 				.andExpect(jsonPath("$.failure.message").value("일부 공고 조회 실패"));
-		mvc().perform(get(NoticeImportController.PATH + "/42").header("X-Test-User", "23"))
+		authenticateAs(23L);
+		mvc.perform(get(NoticeImportController.PATH + "/42"))
 				.andExpect(status().isNotFound());
 	}
 
+	private static void authenticateAs(Long userId) {
+		SecurityContext context = SecurityContextHolder.createEmptyContext();
+		context.setAuthentication(new TestingAuthenticationToken(new AuthenticatedUser(userId, "test-version"), null, "ROLE_USER"));
+		SecurityContextHolder.setContext(context);
+	}
+
 	private static MockMvc mvc() {
-		var service = new NoticeImportService(null, null, null, null) {
+		NoticeImportService service = new NoticeImportService(null, null, null, null) {
 			@Override
 			public StartResult start(Long userId, String key, List<Candidate> candidates) {
 				assertEquals(17L, userId);
@@ -72,20 +86,7 @@ class NoticeImportControllerTest {
 						new FailureDetails("PARTIAL_FAILED", "일부 공고 조회 실패", true)));
 			}
 		};
-		var testPrincipal = new HandlerMethodArgumentResolver() {
-			@Override
-			public boolean supportsParameter(MethodParameter parameter) {
-				return parameter.hasParameterAnnotation(User.class);
-			}
-
-			@Override
-			public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer container,
-					NativeWebRequest request, WebDataBinderFactory binderFactory) {
-				var selected = request.getHeader("X-Test-User");
-				return new AuthenticatedUser(selected == null ? 17L : Long.valueOf(selected));
-			}
-		};
 		return MockMvcBuilders.standaloneSetup(new NoticeImportController(service))
-				.setCustomArgumentResolvers(testPrincipal).build();
+				.setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
 	}
 }

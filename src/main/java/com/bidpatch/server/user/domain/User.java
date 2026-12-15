@@ -7,12 +7,18 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
 import java.util.Objects;
 
 @Entity
 @Table(name = "users", uniqueConstraints = {
 		@UniqueConstraint(name = "uk_users_email", columnNames = {"email"})
 })
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class User {
 
 	@Id
@@ -28,28 +34,9 @@ public class User {
 	@Column(name = "password_hash", nullable = false, length = 255)
 	private String passwordHash;
 
-	protected User() {
-	}
-
 	public User(String name, String email, String passwordHash) {
 		this.name = Objects.requireNonNull(name, "name");
 		this.email = Objects.requireNonNull(email, "email");
 		this.passwordHash = Objects.requireNonNull(passwordHash, "passwordHash");
-	}
-
-	public Long getId() {
-		return id;
-	}
-
-	public String getName() {
-		return name;
-	}
-
-	public String getEmail() {
-		return email;
-	}
-
-	public String getPasswordHash() {
-		return passwordHash;
 	}
 }

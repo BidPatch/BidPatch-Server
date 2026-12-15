@@ -5,8 +5,8 @@ import com.bidpatch.server.tracking.imports.service.NoticeImportService;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService.Candidate;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService.ImportResult;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService.ItemResult;
+import com.bidpatch.server.tracking.imports.service.NoticeImportService.StartResult;
 import com.bidpatch.server.user.security.AuthenticatedUser;
-import com.bidpatch.server.user.security.User;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,18 +38,18 @@ class NoticeImportController {
 	}
 
 	@PostMapping
-	ResponseEntity<Accepted> start(@User AuthenticatedUser user,
+	ResponseEntity<Accepted> start(@AuthenticationPrincipal AuthenticatedUser user,
 			@RequestHeader(value = "Idempotency-Key", required = false) String key,
 			@RequestBody ImportRequest request) {
-		var result = service.start(user.userId(), key, request.candidates());
-		var location = URI.create(PATH + "/" + result.importId());
+		StartResult result = service.start(user.userId(), key, request.candidates());
+		URI location = URI.create(PATH + "/" + result.importId());
 		return ResponseEntity.accepted().location(location).cacheControl(CacheControl.noStore())
 				.body(new Accepted(result.importId().toString(), result.status().name()));
 	}
 
 	@GetMapping("/{importId}")
-	ResponseEntity<ImportResponse> result(@User AuthenticatedUser user, @PathVariable Long importId) {
-		var result = service.find(user.userId(), importId).orElseThrow(ResourceNotFoundException::new);
+	ResponseEntity<ImportResponse> result(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable Long importId) {
+		ImportResult result = service.find(user.userId(), importId).orElseThrow(ResourceNotFoundException::new);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ImportResponse.from(result));
 	}
 
@@ -83,7 +84,7 @@ class NoticeImportController {
 	}
 
 	private static ResponseEntity<ProblemDetail> problem(HttpStatus status, String code, String text) {
-		var problem = ProblemDetail.forStatusAndDetail(status, text);
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, text);
 		problem.setProperty("code", code);
 		problem.setProperty("requestId", UUID.randomUUID().toString());
 		return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(problem);
@@ -95,7 +96,7 @@ class NoticeImportController {
 
 	record ImportResponse(String importId, String status, List<ImportItem> items, ImportFailure failure) {
 		static ImportResponse from(ImportResult result) {
-			var items = result.items() == null ? null : result.items().stream().map(ImportItem::from).toList();
+			List<ImportItem> items = result.items() == null ? null : result.items().stream().map(ImportItem::from).toList();
 			return new ImportResponse(result.importId().toString(), result.status().name(), items,
 					ImportFailure.from(result.failure()));
 		}

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -317,9 +318,10 @@ public class G2bNoticeClient {
 		return uri -> {
 			HttpRequest request = HttpRequest.newBuilder(uri).timeout(REQUEST_TIMEOUT)
 					.header("Accept", "application/json").GET().build();
-			var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			CompletableFuture<HttpResponse<String>> pending =
+					client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 			try {
-				var response = pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+				HttpResponse<String> response = pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
 				return new ApiResponse(response.statusCode(), response.body());
 			} catch (InterruptedException exception) {
 				pending.cancel(true);

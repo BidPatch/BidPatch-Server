@@ -6,14 +6,17 @@ import com.bidpatch.server.notice.repository.NoticePublicMetadataRepository;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.user.security.AuthenticatedUser;
-import com.bidpatch.server.user.security.User;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,40 +43,40 @@ class TrackedNoticeQueryController {
 
 	@GetMapping
 	@Transactional(readOnly = true)
-	ResponseEntity<Page> list(@User AuthenticatedUser user,
+	ResponseEntity<Page> list(@AuthenticationPrincipal AuthenticatedUser user,
 			@RequestParam(required = false) Notice.Status status, @RequestParam(required = false) Long cursor) {
-		var queryText = new StringBuilder(OWNED_NOTICES);
+		StringBuilder queryText = new StringBuilder(OWNED_NOTICES);
 		if (status != null) queryText.append(" and n.status = :status");
 		if (cursor != null) queryText.append(" and t.id < :cursor");
 		queryText.append(" order by t.id desc");
-		var query = entityManager.createQuery(queryText.toString(), Object[].class)
+		TypedQuery<Object[]> query = entityManager.createQuery(queryText.toString(), Object[].class)
 				.setParameter("userId", user.userId()).setMaxResults(PAGE_SIZE + 1);
 		if (status != null) query.setParameter("status", status);
 		if (cursor != null) query.setParameter("cursor", cursor);
 
-		var results = query.getResultList();
-		var rows = results.stream().limit(PAGE_SIZE).map(OwnedNotice::from).toList();
-		var metadata = publicMetadata.findAllById(rows.stream().map(row -> row.notice().getId()).toList()).stream()
+		List<Object[]> results = query.getResultList();
+		List<OwnedNotice> rows = results.stream().limit(PAGE_SIZE).map(OwnedNotice::from).toList();
+		Map<Long, NoticePublicMetadata> metadata = publicMetadata.findAllById(rows.stream().map(row -> row.notice().getId()).toList()).stream()
 				.collect(Collectors.toMap(NoticePublicMetadata::getNoticeId, Function.identity()));
-		var items = rows.stream().map(row -> response(row, metadata.get(row.notice().getId()))).toList();
-		var next = results.size() > PAGE_SIZE ? rows.getLast().tracking().getId().toString() : null;
+		List<TrackedResponse> items = rows.stream().map(row -> response(row, metadata.get(row.notice().getId()))).toList();
+		String next = results.size() > PAGE_SIZE ? rows.getLast().tracking().getId().toString() : null;
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Page(items, next));
 	}
 
 	@GetMapping("/{trackedNoticeId}")
 	@Transactional(readOnly = true)
-	ResponseEntity<TrackedResponse> detail(@User AuthenticatedUser user, @PathVariable Long trackedNoticeId) {
-		var owned = entityManager.createQuery(OWNED_NOTICES + " and t.id = :id", Object[].class)
+	ResponseEntity<TrackedResponse> detail(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable Long trackedNoticeId) {
+		Optional<OwnedNotice> owned = entityManager.createQuery(OWNED_NOTICES + " and t.id = :id", Object[].class)
 				.setParameter("userId", user.userId()).setParameter("id", trackedNoticeId)
 				.getResultList().stream().findFirst().map(OwnedNotice::from);
 		if (owned.isEmpty()) return ResponseEntity.notFound().build();
-		var row = owned.get();
-		var metadata = publicMetadata.findById(row.notice().getId()).orElse(null);
+		OwnedNotice row = owned.get();
+		NoticePublicMetadata metadata = publicMetadata.findById(row.notice().getId()).orElse(null);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response(row, metadata));
 	}
 
 	private TrackedResponse response(OwnedNotice row, NoticePublicMetadata metadata) {
-		var notice = row.notice();
+		Notice notice = row.notice();
 		VersionResponse latest = null;
 		if (notice.getCollectionStatus() == Notice.CollectionStatus.READY) {
 			latest = entityManager.createQuery("""

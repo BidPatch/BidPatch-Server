@@ -23,12 +23,12 @@ class G2bNoticeClientTest {
 	@Test
 	void queriesCurrentOfficialServiceAndChoosesTheLatestExactRevision() {
 		List<URI> requests = new ArrayList<>();
-		var client = client("example%2Btest%2Fkey%3D", uri -> {
+		G2bNoticeClient client = client("example%2Btest%2Fkey%3D", uri -> {
 			requests.add(uri);
 			return result(row("002", "2026-05-23 17:00", "정정공고") + "," + row("003", "2026-05-27 17:00:00", "정정공고"), 2);
 		});
 
-		var notice = client.lookupLatest(NUMBER, "002").orElseThrow();
+		G2bNoticeSnapshot notice = client.lookupLatest(NUMBER, "002").orElseThrow();
 
 		assertEquals(Notice.ProcurementRoute.SERVICE, notice.route());
 		assertEquals("003", notice.officialRevision());
@@ -49,7 +49,7 @@ class G2bNoticeClientTest {
 	@Test
 	void looksBeyondServiceOnlyWhenTheGatewayConfirmsThereIsNoRecord() {
 		List<String> paths = new ArrayList<>();
-		var client = client("opaque-key", uri -> {
+		G2bNoticeClient client = client("opaque-key", uri -> {
 			paths.add(uri.getPath());
 			if (uri.getPath().endsWith(SERVICE)) {
 				return new G2bNoticeClient.ApiResponse(200, """
@@ -59,7 +59,7 @@ class G2bNoticeClientTest {
 			return result(row("000", "", "일반공고"), 1);
 		});
 
-		var notice = client.lookupLatest(NUMBER, null).orElseThrow();
+		G2bNoticeSnapshot notice = client.lookupLatest(NUMBER, null).orElseThrow();
 
 		assertEquals(List.of("/1230000/ad/BidPublicInfoService02" + SERVICE,
 				"/1230000/ad/BidPublicInfoService02" + GOODS), paths);
@@ -69,10 +69,10 @@ class G2bNoticeClientTest {
 
 	@Test
 	void distinguishesCancellationAndAStaleGatewayRevision() {
-		var client = client("opaque-key", uri -> result(row("001", "2026-05-27 17:00:00", "취소공고"), 1));
+		G2bNoticeClient client = client("opaque-key", uri -> result(row("001", "2026-05-27 17:00:00", "취소공고"), 1));
 
 		assertTrue(client.lookupLatest(NUMBER, "001").orElseThrow().ended());
-		var exception = assertThrows(G2bLookupException.class, () -> client.lookupLatest(NUMBER, "002"));
+		G2bLookupException exception = assertThrows(G2bLookupException.class, () -> client.lookupLatest(NUMBER, "002"));
 		assertEquals("STALE_REVISION", exception.code());
 		assertTrue(exception.retryable());
 	}
@@ -80,14 +80,14 @@ class G2bNoticeClientTest {
 	@Test
 	void reportsAuthenticationFailureWithoutFallingBackOrExposingTheKey() {
 		List<URI> requests = new ArrayList<>();
-		var client = client("opaque-key", uri -> {
+		G2bNoticeClient client = client("opaque-key", uri -> {
 			requests.add(uri);
 			return new G2bNoticeClient.ApiResponse(200, """
 					{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"opaque-key","returnReasonCode":"30"}}}
 					""");
 		});
 
-		var exception = assertThrows(G2bLookupException.class, () -> client.lookupLatest(NUMBER, null));
+		G2bLookupException exception = assertThrows(G2bLookupException.class, () -> client.lookupLatest(NUMBER, null));
 
 		assertEquals("AUTHENTICATION_FAILED", exception.code());
 		assertFalse(exception.retryable());
@@ -98,12 +98,12 @@ class G2bNoticeClientTest {
 	@Test
 	void distinguishesAllRoutesEmptyFromMissingConfigurationAndInvalidResponse() {
 		List<URI> requests = new ArrayList<>();
-		var empty = client("opaque-key", uri -> {
+		G2bNoticeClient empty = client("opaque-key", uri -> {
 			requests.add(uri);
 			return result("", 0);
 		});
-		var unconfigured = client("", uri -> { throw new AssertionError("unexpected request"); });
-		var malformed = client("opaque-key", uri -> new G2bNoticeClient.ApiResponse(200, "{}"));
+		G2bNoticeClient unconfigured = client("", uri -> { throw new AssertionError("unexpected request"); });
+		G2bNoticeClient malformed = client("opaque-key", uri -> new G2bNoticeClient.ApiResponse(200, "{}"));
 
 		assertTrue(empty.lookupLatest(NUMBER, null).isEmpty());
 		assertEquals(4, requests.size());
