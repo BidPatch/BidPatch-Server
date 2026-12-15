@@ -17,7 +17,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -29,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class NoticeImportService {
 
-	private static final int MAX_CANDIDATES = 100;
 	private final NoticeImportRepository noticeImportRepository;
 	private final NoticeImportItemRepository noticeImportItemRepository;
 	private final UserRepository userRepository;
@@ -45,11 +43,9 @@ public class NoticeImportService {
 				|| idempotencyKey.chars().anyMatch(value -> value < 33 || value > 126)) {
 			throw NoticeImportException.invalidRequest();
 		}
-		List<NoticeImportCandidateRequest> normalized = normalizeCandidates(candidates);
-		byte[] payload = normalized.stream()
-				.map(candidate -> candidate.noticeNumber() + ":" + Objects.toString(candidate.officialRevision(), ""))
-				.collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8);
-		String fingerprint = sha256(payload);
+		List<NoticeImportCandidateRequest> normalized = candidates.stream()
+				.map(NoticeImportCandidateRequest::normalized).toList();
+		String fingerprint = requestFingerprint(normalized);
 
 		// Holding the account row serializes creation for a given user before the unique index is reached.
 		if (userRepository.findByIdForUpdate(userId).isEmpty()) {
@@ -91,26 +87,11 @@ public class NoticeImportService {
 		return NoticeImportResultResponse.from(job, items);
 	}
 
-	private static List<NoticeImportCandidateRequest> normalizeCandidates(List<NoticeImportCandidateRequest> candidates) {
-		if (candidates == null || candidates.isEmpty() || candidates.size() > MAX_CANDIDATES) {
-			throw NoticeImportException.invalidRequest();
-		}
-		List<NoticeImportCandidateRequest> normalized = new ArrayList<>(candidates.size());
-		for (NoticeImportCandidateRequest candidate : candidates) {
-			if (candidate == null || candidate.noticeNumber() == null
-					|| !candidate.noticeNumber().matches("[A-Za-z0-9-]{1,64}")) {
-				throw NoticeImportException.invalidRequest();
-			}
-			String revision = candidate.officialRevision();
-			if (revision != null && !revision.matches("[0-9]{1,3}")) {
-				throw NoticeImportException.invalidRequest();
-			}
-			normalized.add(new NoticeImportCandidateRequest(candidate.noticeNumber().toUpperCase(Locale.ROOT), revision));
-		}
-		return normalized;
-	}
-
-	private static String sha256(byte[] payload) {
+	private static String requestFingerprint(List<NoticeImportCandidateRequest> candidates) {
+		// Order and leading zeros must match requests stored before the DTO validation change.
+		byte[] payload = candidates.stream()
+				.map(candidate -> candidate.noticeNumber() + ":" + Objects.toString(candidate.officialRevision(), ""))
+				.collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8);
 		try {
 			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
 		} catch (NoSuchAlgorithmException exception) {

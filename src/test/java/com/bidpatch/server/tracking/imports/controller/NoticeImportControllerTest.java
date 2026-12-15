@@ -1,11 +1,12 @@
 package com.bidpatch.server.tracking.imports.controller;
 
 import static org.hamcrest.Matchers.nullValue;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,8 +26,11 @@ import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
 import com.bidpatch.server.user.web.UserArgumentResolver;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -34,6 +38,50 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class NoticeImportControllerTest {
+
+	private static List<String> invalidRequests() {
+		return List.of(
+				"{}", "{\"candidates\":null}", "{\"candidates\":[]}", "{\"candidates\":[null]}",
+				"{\"candidates\":[{}]}", "{\"candidates\":[{\"noticeNumber\":\"\"}]}",
+				"{\"candidates\":[{\"noticeNumber\":\"invalid number\"}]}",
+				"{\"candidates\":[{\"noticeNumber\":\"R1\",\"officialRevision\":\"\"}]}",
+				"{\"candidates\":[{\"noticeNumber\":\"R1\",\"officialRevision\":\"1234\"}]}",
+				"{\"candidates\":[{\"noticeNumber\":\"R1\"},{\"noticeNumber\":\"R2\",\"officialRevision\":\"A\"}]}",
+				"{\"candidates\":[" + String.join(",", Collections.nCopies(101, "{\"noticeNumber\":\"R1\"}")) + "]}",
+				"{\"candidates\":[{\"noticeNumber\":\"" + "a".repeat(65) + "\"}]}");
+	}
+
+	@ParameterizedTest(name = "invalid request {index}")
+	@MethodSource("invalidRequests")
+	void rejectsInvalidCandidatesBeforeCallingTheService(String body) throws Exception {
+		NoticeImportService service = mock(NoticeImportService.class);
+		mvc(service).perform(post(NoticeImportController.PATH)
+				.principal(authenticatedAs(17L))
+				.header("Idempotency-Key", "demo-import-key")
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+				.andExpect(jsonPath("$.requestId").isNotEmpty());
+		verifyNoInteractions(service);
+	}
+
+	@Test
+	void enforcesListAndNumberLimitsWhileAllowingOmittedRevision() throws Exception {
+		String number = "a-".repeat(32);
+		String entry = "{\"noticeNumber\":\"" + number + "\"}";
+		NoticeImportService service = mock(NoticeImportService.class);
+		when(service.createNoticeImport(17L, "key",
+				Collections.nCopies(100, new NoticeImportCandidateRequest(number, null))))
+				.thenReturn(CreateNoticeImportResponse.from(42L, NoticeImport.Status.QUEUED));
+		mvc(service).perform(post(NoticeImportController.PATH)
+				.principal(authenticatedAs(17L))
+				.header("Idempotency-Key", "key")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"candidates\":[" + String.join(",", Collections.nCopies(100, entry)) + "]}"))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.importId").value("42"));
+	}
 
 	@Test
 	void acceptsAnExtensionRequestAndReturnsAStringImportId() throws Exception {
@@ -90,38 +138,27 @@ class NoticeImportControllerTest {
 	}
 
 	private static MockMvc mvc() {
-		UserService userService = mock(UserService.class);
-		when(userService.getUserSummary(17L)).thenReturn(new UserSummary("17", "테스터", "tester@example.com"));
-		when(userService.getUserSummary(23L)).thenReturn(new UserSummary("23", "다른사용자", "other@example.com"));
-		when(userService.getUserSummary(99L)).thenThrow(UserException.authRequired());
-
-		NoticeImportService noticeImportService = new NoticeImportService(null, null, null, null) {
-			@Override
-			public CreateNoticeImportResponse createNoticeImport(
-					Long userId,
-					String idempotencyKey,
-					List<NoticeImportCandidateRequest> candidates
-			) {
-				assertEquals(17L, userId);
-				assertEquals("demo-import-key", idempotencyKey);
-				assertEquals(List.of(new NoticeImportCandidateRequest("R26BK01503660", "001")), candidates);
-				return CreateNoticeImportResponse.from(42L, NoticeImport.Status.QUEUED);
-			}
-
-			@Override
-			public NoticeImportResultResponse getNoticeImportResult(Long userId, Long importId) {
-				if (userId != 17L || importId != 42L) {
-					throw NoticeImportException.notFound();
-				}
-				return new NoticeImportResultResponse("42", NoticeImport.Status.PARTIAL_FAILED.name(),
+		NoticeImportService noticeImportService = mock(NoticeImportService.class);
+		when(noticeImportService.createNoticeImport(17L, "demo-import-key",
+				List.of(new NoticeImportCandidateRequest("R26BK01503660", "001"))))
+				.thenReturn(CreateNoticeImportResponse.from(42L, NoticeImport.Status.QUEUED));
+		when(noticeImportService.getNoticeImportResult(23L, 42L)).thenThrow(NoticeImportException.notFound());
+		when(noticeImportService.getNoticeImportResult(17L, 42L)).thenReturn(
+				new NoticeImportResultResponse("42", NoticeImport.Status.PARTIAL_FAILED.name(),
 						List.of(
 								new NoticeImportItemResponse("R26BK01503660", "003", "002", "003", "003",
 										NoticeImportItem.Outcome.TRACKED.name(), "7", null),
 								new NoticeImportItemResponse("R26BK01503661", null, "001", "004", null,
 										NoticeImportItem.Outcome.FAILED.name(), "8", "ORIGINAL_DOWNLOAD_FAILED")),
-						new NoticeImportFailureResponse("ORIGINAL_DOWNLOAD_FAILED", "일부 공고 조회 실패", true));
-			}
-		};
+						new NoticeImportFailureResponse("ORIGINAL_DOWNLOAD_FAILED", "일부 공고 조회 실패", true)));
+		return mvc(noticeImportService);
+	}
+
+	private static MockMvc mvc(NoticeImportService noticeImportService) {
+		UserService userService = mock(UserService.class);
+		when(userService.getUserSummary(17L)).thenReturn(new UserSummary("17", "테스터", "tester@example.com"));
+		when(userService.getUserSummary(23L)).thenReturn(new UserSummary("23", "다른사용자", "other@example.com"));
+		when(userService.getUserSummary(99L)).thenThrow(UserException.authRequired());
 		return MockMvcBuilders.standaloneSetup(new NoticeImportController(noticeImportService))
 				.setCustomArgumentResolvers(new UserArgumentResolver(userService))
 				.setControllerAdvice(new GlobalExceptionHandler())
