@@ -77,4 +77,9 @@ public class TrackedNotice {
 	public Instant getUntrackedAt() {
 		return untrackedAt;
 	}
+
+	public void resumeTracking(Instant now) {
+		trackedAt = Objects.requireNonNull(now);
+		untrackedAt = null;
+	}
 }

@@ -54,6 +54,9 @@ public class NoticeImport {
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
+	@Column(name = "worker_token", length = 36)
+	private String workerToken;
+
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "user_id", insertable = false, updatable = false,
 			foreignKey = @ForeignKey(name = "fk_notice_imports_user_id"))
@@ -110,6 +113,33 @@ public class NoticeImport {
 
 	public Instant getUpdatedAt() {
 		return updatedAt;
+	}
+
+	public boolean canBeClaimed(Instant staleBefore) {
+		return status == Status.QUEUED || (status == Status.RUNNING && updatedAt.isBefore(staleBefore));
+	}
+
+	public void claim(String token, Instant now) {
+		status = Status.RUNNING;
+		workerToken = Objects.requireNonNull(token);
+		updatedAt = now;
+	}
+
+	public boolean isClaimedBy(String token) {
+		return status == Status.RUNNING && token.equals(workerToken);
+	}
+
+	public void recordProgress(Instant now, FailureDetails itemFailure) {
+		updatedAt = now;
+		if (itemFailure != null && (failure == null || (!failure.retryable() && itemFailure.retryable()))) {
+			failure = itemFailure;
+		}
+	}
+
+	public void finish(Status result, Instant now) {
+		status = result;
+		updatedAt = now;
+		workerToken = null;
 	}
 
 	public enum Status {
