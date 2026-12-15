@@ -5,6 +5,7 @@ import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.dto.NoticeAttachmentResponse;
 import com.bidpatch.server.tracking.dto.NoticeVersionPageResponse;
 import com.bidpatch.server.tracking.dto.NoticeVersionResponse;
@@ -16,6 +17,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,6 +75,13 @@ public class TrackedNoticeService {
 	public Optional<TrackedNoticeResponse> getTrackedNotice(Long userId, Long trackedNoticeId) {
 		return trackedNoticeRepository.findOwnedActiveById(userId, trackedNoticeId)
 				.map(row -> toTrackedNoticeResponse(row, true));
+	}
+
+	@Transactional
+	public void untrackTrackedNotice(Long userId, Long trackedNoticeId) {
+		TrackedNotice trackedNotice = trackedNoticeRepository.findByIdAndUserIdForUpdate(trackedNoticeId, userId)
+				.orElseThrow(TrackedNoticeException::notFound);
+		trackedNotice.untrack(Instant.now());
 	}
 
 	public Optional<NoticeVersionPageResponse> getNoticeVersions(Long userId, Long trackedNoticeId, Integer cursor) {

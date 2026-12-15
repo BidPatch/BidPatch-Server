@@ -82,4 +82,11 @@ public class TrackedNotice {
 		trackedAt = Objects.requireNonNull(now);
 		untrackedAt = null;
 	}
+
+	public void untrack(Instant now) {
+		Instant timestamp = Objects.requireNonNull(now, "now");
+		if (untrackedAt == null) {
+			untrackedAt = timestamp;
+		}
+	}
 }
