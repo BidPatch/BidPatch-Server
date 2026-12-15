@@ -237,7 +237,7 @@ public class G2bNoticeClient {
 		return deadline.isAfter(clock.instant()) ? Notice.Status.ACTIVE : Notice.Status.ENDED;
 	}
 
-	private static String safeSource(String value) {
+	static String safeSource(String value) {
 		if (value == null) {
 			return null;
 		}

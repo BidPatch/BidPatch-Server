@@ -53,6 +53,13 @@ public class Notice {
 	@Column(name = "last_content_verified_at", nullable = true)
 	private Instant lastContentVerifiedAt;
 
+	@Column(name = "collection_import_id")
+	private Long collectionImportId;
+
+	// Fence older downloads while a newer revision is pending or needs a retry.
+	@Column(name = "collection_revision", length = 16)
+	private String collectionRevision;
+
 	protected Notice() {
 	}
 
@@ -106,10 +113,39 @@ public class Notice {
 		return lastContentVerifiedAt;
 	}
 
+	public String getCollectionRevision() {
+		return collectionRevision;
+	}
+
 	public void updatePublicStatus(ProcurementRoute route, Status status, Instant now) {
 		procurementRoute = Objects.requireNonNull(route);
 		this.status = Objects.requireNonNull(status);
 		lastStatusCheckedAt = Objects.requireNonNull(now);
+	}
+
+	public void startCollection(Long importId, String revision) {
+		collectionImportId = Objects.requireNonNull(importId);
+		collectionRevision = revision;
+		collectionStatus = CollectionStatus.RUNNING;
+		collectionFailure = null;
+	}
+
+	public boolean isCollectingFor(Long importId) {
+		return collectionStatus == CollectionStatus.RUNNING && importId.equals(collectionImportId);
+	}
+
+	public void finishCollection(Instant verifiedAt) {
+		collectionStatus = CollectionStatus.READY;
+		collectionFailure = null;
+		collectionImportId = null;
+		collectionRevision = null;
+		lastContentVerifiedAt = Objects.requireNonNull(verifiedAt);
+	}
+
+	public void failCollection(FailureDetails failure) {
+		collectionStatus = CollectionStatus.FAILED;
+		collectionFailure = Objects.requireNonNull(failure);
+		collectionImportId = null;
 	}
 
 	public enum ProcurementRoute {

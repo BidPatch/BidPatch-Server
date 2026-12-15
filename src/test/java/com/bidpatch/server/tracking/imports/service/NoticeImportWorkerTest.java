@@ -1,12 +1,18 @@
 package com.bidpatch.server.tracking.imports.service;
 
 import com.bidpatch.server.notice.domain.Notice;
-import com.bidpatch.server.notice.domain.NoticePublicMetadata;
 import com.bidpatch.server.notice.g2b.G2bLookupException;
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.notice.g2b.G2bNoticeSnapshot;
-import com.bidpatch.server.notice.repository.NoticePublicMetadataRepository;
+import com.bidpatch.server.notice.g2b.NoticeCollectionException;
+import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
+import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedAttachment;
+import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
+import com.bidpatch.server.notice.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.repository.NoticeRepository;
+import com.bidpatch.server.notice.repository.NoticeVersionRepository;
+import com.bidpatch.server.notice.version.domain.NoticeAttachment;
+import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
@@ -16,13 +22,14 @@ import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import com.bidpatch.server.user.domain.User;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -31,57 +38,199 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class NoticeImportWorkerTest {
 
-	@TempDir Path storage;
+	private static final String NUMBER = "R26BK01503660";
 	private final NoticeImportRepository imports = mock(NoticeImportRepository.class);
 	private final NoticeImportItemRepository items = mock(NoticeImportItemRepository.class);
 	private final NoticeRepository notices = mock(NoticeRepository.class);
-	private final NoticePublicMetadataRepository metadata = mock(NoticePublicMetadataRepository.class);
+	private final NoticeVersionRepository versions = mock(NoticeVersionRepository.class);
+	private final NoticeAttachmentRepository attachments = mock(NoticeAttachmentRepository.class);
 	private final TrackedNoticeRepository tracked = mock(TrackedNoticeRepository.class);
 	private final G2bNoticeClient client = mock(G2bNoticeClient.class);
+	private final NoticeOriginalCollector collector = mock(NoticeOriginalCollector.class);
+	private final Map<String, Notice> savedNotices = new HashMap<>();
+	private final Map<Long, NoticeVersion> latest = new HashMap<>();
+	private final Map<Long, TrackedNotice> trackedNotices = new HashMap<>();
 
-	@Test
-	void storesVerifiedOfficialMetadataAndTracksAnActiveNotice() throws Exception {
-		NoticeImport job = createJob();
-		NoticeImportItem item = item(job, 1L, "R26BK01503660", "001");
-		G2bNoticeSnapshot snapshot = new G2bNoticeSnapshot(item.getNoticeNumber(), Notice.ProcurementRoute.SERVICE,
-				"004", "Official title", "정정공고", "Agency", "Demand agency", Instant.parse("2026-06-01T00:00:00Z"),
-				Instant.parse("2026-07-01T00:00:00Z"), "https://www.g2b.go.kr/", "{\"bidNtceOrd\":\"004\"}", Notice.Status.ACTIVE);
-		when(client.lookupLatest(item.getNoticeNumber(), "001")).thenReturn(Optional.of(snapshot));
+	@BeforeEach
+	void captureWrites() {
+		when(notices.findByNumberForUpdate(any())).thenAnswer(call -> Optional.ofNullable(savedNotices.get(call.getArgument(0))));
 		doAnswer(call -> {
 			Notice notice = call.getArgument(0);
-			ReflectionTestUtils.setField(notice, "id", 55L);
+			ReflectionTestUtils.setField(notice, "id", 55L + savedNotices.size());
+			savedNotices.put(notice.getNoticeNumber(), notice);
 			return notice;
 		}).when(notices).saveAndFlush(any(Notice.class));
+		when(versions.findFirstByNotice_IdOrderByVersionNumberDesc(any()))
+				.thenAnswer(call -> Optional.ofNullable(latest.get(call.getArgument(0))));
+		doAnswer(call -> {
+			NoticeVersion version = call.getArgument(0);
+			latest.put(version.getNotice().getId(), version);
+			return version;
+		}).when(versions).save(any(NoticeVersion.class));
+		when(tracked.findByUserIdAndNoticeId(any(), any()))
+				.thenAnswer(call -> Optional.ofNullable(trackedNotices.get(call.getArgument(1))));
 		doAnswer(call -> {
 			TrackedNotice track = call.getArgument(0);
-			ReflectionTestUtils.setField(track, "id", 78L);
+			ReflectionTestUtils.setField(track, "id", 78L + trackedNotices.size());
+			trackedNotices.put(track.getNoticeId(), track);
 			return track;
 		}).when(tracked).save(any(TrackedNotice.class));
+	}
 
+	@Test
+	void tracksAnActiveNoticeBeforeSavingItsVersionAndAttachments() {
+		NoticeImport job = createJob();
+		NoticeImportItem item = item(job, 1L, NUMBER, "002");
+		G2bNoticeSnapshot snapshot = snapshot("003", Notice.Status.ACTIVE);
+		when(client.lookupLatest(NUMBER, "002")).thenReturn(Optional.of(snapshot));
+		when(collector.collect(snapshot)).thenAnswer(call -> {
+			Notice pending = savedNotices.get(NUMBER);
+			assertThat(pending.getCollectionStatus()).isEqualTo(Notice.CollectionStatus.RUNNING);
+			assertThat(item.getOutcome()).isNull();
+			assertThat(item.getTrackedNoticeId()).isEqualTo(78L);
+			assertThat(latest).isEmpty();
+			return originals("snapshot-1");
+		});
 		worker(job, List.of(item)).processNext();
 
 		assertThat(job.getStatus()).isEqualTo(NoticeImport.Status.COMPLETED);
-		assertThat(item.getOfficialRevision()).isEqualTo("001");
+		assertThat(item.getObservedRevision()).isEqualTo("002");
+		assertThat(item.getConfirmedRevision()).isEqualTo("003");
+		assertThat(item.getCollectedRevision()).isEqualTo("003");
 		assertThat(item.getOutcome()).isEqualTo(NoticeImportItem.Outcome.TRACKED);
 		assertThat(item.getTrackedNoticeId()).isEqualTo(78L);
-		ArgumentCaptor<Notice> notice = ArgumentCaptor.forClass(Notice.class);
-		verify(notices).saveAndFlush(notice.capture());
-		assertThat(notice.getValue().getCollectionStatus()).isEqualTo(Notice.CollectionStatus.QUEUED);
-		assertThat(notice.getValue().getLastContentVerifiedAt()).isNull();
-		ArgumentCaptor<NoticePublicMetadata> stored = ArgumentCaptor.forClass(NoticePublicMetadata.class);
-		verify(metadata).save(stored.capture());
-		assertThat(stored.getValue().getOfficialRevision()).isEqualTo("004");
-		assertThat(stored.getValue().getTitle()).isEqualTo("Official title");
-		assertThat(Files.readString(storage.resolve(stored.getValue().getPayloadRef())))
-				.isEqualTo(snapshot.sourceMetadataJson());
+		assertThat(savedNotices.get(NUMBER).getCollectionStatus()).isEqualTo(Notice.CollectionStatus.READY);
+		assertThat(savedNotices.get(NUMBER).getLastContentVerifiedAt()).isNotNull();
+		NoticeVersion version = latest.get(55L);
+		assertThat(version.getVersionNumber()).isEqualTo(1);
+		assertThat(version.getOfficialRevision()).isEqualTo(item.getCollectedRevision());
+		assertThat(version.getTitle()).isEqualTo("Official title");
+		assertThat(version.getDocumentRef()).isEqualTo("notices/body.pdf");
+		verify(attachments).saveAll(argThat(files -> {
+			Iterator<NoticeAttachment> iterator = files.iterator();
+			if (!iterator.hasNext()) return false;
+			NoticeAttachment file = iterator.next();
+			return file.getNoticeVersion() == version && file.getStorageKey().equals("notices/spec.pdf")
+					&& file.getContentSha256().equals("attachment-hash") && !iterator.hasNext();
+		}));
+	}
+
+	@Test
+	void reusesAnAlreadyCollectedNewerVersionWithoutOverwritingIt() {
+		register(1L, "001", snapshot("004", Notice.Status.ACTIVE), originals("new"));
+		G2bNoticeSnapshot older = snapshot("003", Notice.Status.ACTIVE);
+		when(client.lookupLatest(NUMBER, null)).thenReturn(Optional.of(older));
+		NoticeImport job = createJob(402L);
+		NoticeImportItem item = item(job, 2L, NUMBER, null);
+		worker(job, List.of(item)).processNext();
+
+		assertThat(item.getOutcome()).isEqualTo(NoticeImportItem.Outcome.ALREADY_TRACKED);
+		assertThat(item.getTrackedNoticeId()).isEqualTo(78L);
+		assertThat(item.getObservedRevision()).isNull();
+		assertThat(item.getConfirmedRevision()).isEqualTo("003");
+		assertThat(item.getCollectedRevision()).isEqualTo("004");
+		assertThat(latest.get(55L).getOfficialRevision()).isEqualTo("004");
+		verify(collector, never()).collect(older);
+		verify(versions, times(1)).save(any(NoticeVersion.class));
+	}
+
+	@Test
+	void storesAnotherVersionOnlyWhenTheOriginalsOrOfficialRevisionChange() {
+		G2bNoticeSnapshot revision3 = snapshot("003", Notice.Status.ACTIVE);
+		register(1L, null, revision3, originals("original"));
+		register(2L, null, revision3, originals("original"));
+		assertThat(latest.get(55L).getVersionNumber()).isEqualTo(1);
+
+		register(3L, null, revision3, originals("new-attachment"));
+		assertThat(latest.get(55L).getVersionNumber()).isEqualTo(2);
+
+		register(4L, null, snapshot("004", Notice.Status.ACTIVE), originals("new-attachment"));
+		assertThat(latest.get(55L).getVersionNumber()).isEqualTo(3);
+		verify(attachments, times(3)).saveAll(any());
+	}
+
+	@Test
+	void failedCollectionKeepsTheLastCompleteVersionAndCanBeRetried() {
+		register(1L, null, snapshot("002", Notice.Status.ACTIVE), originals("old"));
+		NoticeVersion previous = latest.get(55L);
+		G2bNoticeSnapshot revision3 = snapshot("003", Notice.Status.ACTIVE);
+		NoticeImport job = createJob(402L);
+		NoticeImportItem item = item(job, 2L, NUMBER, null);
+		when(client.lookupLatest(NUMBER, null)).thenReturn(Optional.of(revision3));
+		when(collector.collect(revision3)).thenThrow(new NoticeCollectionException(
+				"ORIGINAL_DOWNLOAD_TIMEOUT", "원문 조회에 실패했습니다.", true));
+
+		worker(job, List.of(item)).processNext();
+
+		assertThat(job.getStatus()).isEqualTo(NoticeImport.Status.FAILED);
+		assertThat(job.getFailure().retryable()).isTrue();
+		assertThat(item.getOutcome()).isEqualTo(NoticeImportItem.Outcome.FAILED);
+		assertThat(item.getTrackedNoticeId()).isEqualTo(78L);
+		assertThat(item.getConfirmedRevision()).isEqualTo("003");
+		assertThat(item.getCollectedRevision()).isNull();
+		assertThat(savedNotices.get(NUMBER).getCollectionStatus()).isEqualTo(Notice.CollectionStatus.FAILED);
+		assertThat(latest.get(55L)).isSameAs(previous);
+
+		register(3L, null, revision3, originals("retry"));
+		assertThat(savedNotices.get(NUMBER).getCollectionStatus()).isEqualTo(Notice.CollectionStatus.READY);
+		assertThat(savedNotices.get(NUMBER).getCollectionFailure()).isNull();
+		assertThat(latest.get(55L).getVersionNumber()).isEqualTo(2);
+		assertThat(latest.get(55L).getOfficialRevision()).isEqualTo("003");
+	}
+
+	@Test
+	void staleLeaseCannotPublishAndReclaimedImportRetainsTheTrackingOutcome() {
+		NoticeImport job = createJob();
+		NoticeImportItem item = item(job, 1L, NUMBER, null);
+		G2bNoticeSnapshot snapshot = snapshot("003", Notice.Status.ACTIVE);
+		when(client.lookupLatest(NUMBER, null)).thenReturn(Optional.of(snapshot));
+		when(collector.collect(snapshot)).thenAnswer(call -> {
+			job.claim("superseding-lease", Instant.EPOCH);
+			return originals("stale-worker");
+		}).thenReturn(originals("reclaimed-worker"));
+		NoticeImportWorker worker = worker(job, List.of(item));
+
+		worker.processNext();
+		assertThat(item.getOutcome()).isNull();
+		assertThat(item.getTrackingOutcome()).isEqualTo(NoticeImportItem.Outcome.TRACKED);
+		assertThat(latest).isEmpty();
+
+		worker.processNext();
+		assertThat(item.getOutcome()).isEqualTo(NoticeImportItem.Outcome.TRACKED);
+		assertThat(latest.get(55L).getSnapshotHash()).isEqualTo("reclaimed-worker");
+		verify(tracked, times(1)).save(any(TrackedNotice.class));
+	}
+
+	@Test
+	void olderFailedDownloadCannotReplaceANewerReadyVersionFromAnotherImport() {
+		NoticeImport olderJob = createJob();
+		NoticeImportItem olderItem = item(olderJob, 1L, NUMBER, null);
+		G2bNoticeSnapshot older = snapshot("003", Notice.Status.ACTIVE);
+		when(client.lookupLatest(NUMBER, null)).thenReturn(Optional.of(older));
+		when(collector.collect(older)).thenAnswer(call -> {
+			register(2L, "003", snapshot("004", Notice.Status.ACTIVE), originals("newer"));
+			throw new NoticeCollectionException("ORIGINAL_DOWNLOAD_TIMEOUT", "원문 조회에 실패했습니다.", true);
+		});
+
+		worker(olderJob, List.of(olderItem)).processNext();
+
+		assertThat(savedNotices.get(NUMBER).getCollectionStatus()).isEqualTo(Notice.CollectionStatus.READY);
+		assertThat(savedNotices.get(NUMBER).getCollectionFailure()).isNull();
+		assertThat(latest.get(55L).getOfficialRevision()).isEqualTo("004");
+		assertThat(olderItem.getConfirmedRevision()).isEqualTo("003");
+		assertThat(olderItem.getCollectedRevision()).isEqualTo("004");
+		verify(versions, times(1)).save(any(NoticeVersion.class));
 	}
 
 	@Test
@@ -105,7 +254,10 @@ class NoticeImportWorkerTest {
 		assertThat(failed.getOutcome()).isEqualTo(NoticeImportItem.Outcome.FAILED);
 		assertThat(failed.getReasonCode()).isEqualTo("UPSTREAM_UNAVAILABLE");
 		assertThat(ended.getOutcome()).isEqualTo(NoticeImportItem.Outcome.SKIPPED_ENDED);
-		verifyNoInteractions(notices, metadata, tracked);
+		assertThat(failed.getObservedRevision()).isEqualTo("002");
+		assertThat(failed.getConfirmedRevision()).isNull();
+		assertThat(ended.getConfirmedRevision()).isNull();
+		verifyNoInteractions(notices, versions, tracked, collector, attachments);
 	}
 
 	@Test
@@ -142,14 +294,37 @@ class NoticeImportWorkerTest {
 		}
 		PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
 		when(manager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
-		return new NoticeImportWorker(imports, items, notices, metadata, tracked, client,
-				new NoticeMetadataReceipts(storage.toString()), manager);
+		return new NoticeImportWorker(imports, items, notices, versions, attachments, tracked, client, collector, manager);
+	}
+
+	private void register(long id, String observedRevision, G2bNoticeSnapshot snapshot, CollectedOriginals originals) {
+		NoticeImport job = createJob(400L + id);
+		NoticeImportItem item = item(job, id, NUMBER, observedRevision);
+		when(client.lookupLatest(NUMBER, observedRevision)).thenReturn(Optional.of(snapshot));
+		doAnswer(call -> originals).when(collector).collect(snapshot);
+		worker(job, List.of(item)).processNext();
+		assertThat(job.getStatus()).isEqualTo(NoticeImport.Status.COMPLETED);
+	}
+
+	private static CollectedOriginals originals(String hash) {
+		return new CollectedOriginals("notices/body.pdf", "metadata-hash", hash, List.of(new CollectedAttachment(
+				"규격서.pdf", "https://www.g2b.go.kr/spec.pdf", "notices/spec.pdf", "attachment-hash")));
+	}
+
+	private static G2bNoticeSnapshot snapshot(String revision, Notice.Status status) {
+		return new G2bNoticeSnapshot(NUMBER, Notice.ProcurementRoute.SERVICE, revision, "Official title", "정정공고",
+				"Agency", "Demand agency", Instant.parse("2026-06-01T00:00:00Z"), Instant.parse("2026-07-01T00:00:00Z"),
+				"https://www.g2b.go.kr/", "{}", status);
 	}
 
 	private static NoticeImport createJob() {
+		return createJob(401L);
+	}
+
+	private static NoticeImport createJob(Long id) {
 		Instant now = Instant.now();
 		NoticeImport job = new NoticeImport(2L, NoticeImport.Status.QUEUED, "request-key", "fingerprint", null, now, now);
-		ReflectionTestUtils.setField(job, "id", 401L);
+		ReflectionTestUtils.setField(job, "id", id);
 		return job;
 	}
 

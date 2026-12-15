@@ -10,8 +10,11 @@ import com.bidpatch.server.user.domain.User;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -44,9 +47,15 @@ public class NoticeImportService {
 			throw new InvalidRequestException("유효한 Idempotency-Key 헤더가 필요합니다.");
 		}
 		List<Candidate> normalized = normalize(candidates);
-		String fingerprint = NoticeMetadataReceipts.sha256(normalized.stream()
+		byte[] payload = normalized.stream()
 				.map(candidate -> candidate.noticeNumber() + ":" + Objects.toString(candidate.officialRevision(), ""))
-				.collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8));
+				.collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8);
+		String fingerprint;
+		try {
+			fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
+		} catch (NoSuchAlgorithmException exception) {
+			throw new IllegalStateException("SHA-256 is unavailable", exception);
+		}
 
 		// Holding the account row serializes creation for a given user before the unique index is reached.
 		if (entityManager.find(User.class, userId, LockModeType.PESSIMISTIC_WRITE) == null) {
@@ -83,8 +92,8 @@ public class NoticeImportService {
 			List<ItemResult> result = job.getStatus() == NoticeImport.Status.QUEUED
 					|| job.getStatus() == NoticeImport.Status.RUNNING ? null
 					: items.findByNoticeImport_IdOrderByPositionAsc(importId).stream()
-							.map(item -> new ItemResult(item.getNoticeNumber(), item.getOfficialRevision(),
-									item.getOutcome(), item.getTrackedNoticeId(), item.getReasonCode())).toList();
+							.map(item -> new ItemResult(item.getNoticeNumber(), item.getObservedRevision(), item.getConfirmedRevision(),
+									item.getCollectedRevision(), item.getOutcome(), item.getTrackedNoticeId(), item.getReasonCode())).toList();
 			return new ImportResult(job.getId(), job.getStatus(), result, job.getFailure());
 		});
 	}
@@ -112,8 +121,8 @@ public class NoticeImportService {
 	public record StartResult(Long importId, NoticeImport.Status status) { }
 	public record ImportResult(Long importId, NoticeImport.Status status, List<ItemResult> items,
 			FailureDetails failure) { }
-	public record ItemResult(String noticeNumber, String officialRevision, NoticeImportItem.Outcome outcome,
-			Long trackedNoticeId, String reasonCode) { }
+	public record ItemResult(String noticeNumber, String observedRevision, String confirmedRevision, String collectedRevision,
+			NoticeImportItem.Outcome outcome, Long trackedNoticeId, String reasonCode) { }
 
 	public static final class UnavailableException extends RuntimeException {
 		public UnavailableException() {

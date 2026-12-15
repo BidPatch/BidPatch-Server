@@ -38,8 +38,20 @@ public class NoticeImportItem {
 	@Column(name = "notice_number", nullable = false, length = 64, columnDefinition = "varchar(64) collate utf8mb4_0900_bin")
 	private String noticeNumber;
 
+	// Keep the original column so earlier imports retain the revision they requested.
 	@Column(name = "official_revision", nullable = true, length = 16)
-	private String officialRevision;
+	private String observedRevision;
+
+	@Column(name = "confirmed_revision", nullable = true, length = 16)
+	private String confirmedRevision;
+
+	@Column(name = "collected_revision", nullable = true, length = 16)
+	private String collectedRevision;
+
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(name = "tracking_outcome", nullable = true, length = 32)
+	private Outcome trackingOutcome;
 
 	@Enumerated(EnumType.STRING)
 	@JdbcTypeCode(SqlTypes.VARCHAR)
@@ -64,7 +76,7 @@ public class NoticeImportItem {
 			NoticeImport noticeImport,
 			int position,
 			String noticeNumber,
-			String officialRevision,
+			String observedRevision,
 			Outcome outcome,
 			Long trackedNoticeId,
 			String reasonCode
@@ -72,7 +84,7 @@ public class NoticeImportItem {
 		this.noticeImport = Objects.requireNonNull(noticeImport, "noticeImport");
 		this.position = position;
 		this.noticeNumber = Objects.requireNonNull(noticeNumber, "noticeNumber");
-		this.officialRevision = officialRevision;
+		this.observedRevision = observedRevision;
 		this.outcome = outcome;
 		this.trackedNoticeId = trackedNoticeId;
 		this.reasonCode = reasonCode;
@@ -94,8 +106,20 @@ public class NoticeImportItem {
 		return noticeNumber;
 	}
 
-	public String getOfficialRevision() {
-		return officialRevision;
+	public String getObservedRevision() {
+		return observedRevision;
+	}
+
+	public String getConfirmedRevision() {
+		return confirmedRevision;
+	}
+
+	public String getCollectedRevision() {
+		return collectedRevision;
+	}
+
+	public Outcome getTrackingOutcome() {
+		return trackingOutcome;
 	}
 
 	public Outcome getOutcome() {
@@ -110,10 +134,19 @@ public class NoticeImportItem {
 		return reasonCode;
 	}
 
-	public void finish(Outcome result, Long trackedNoticeId, String reasonCode) {
+	public void startTracking(Long trackedNoticeId, Outcome trackingOutcome, String confirmedRevision) {
+		this.trackedNoticeId = Objects.requireNonNull(trackedNoticeId);
+		this.trackingOutcome = Objects.requireNonNull(trackingOutcome);
+		this.confirmedRevision = confirmedRevision;
+	}
+
+	public void finish(Outcome result, Long trackedNoticeId, String reasonCode, String confirmedRevision,
+			String collectedRevision) {
 		this.outcome = Objects.requireNonNull(result);
 		this.trackedNoticeId = trackedNoticeId;
 		this.reasonCode = reasonCode;
+		this.confirmedRevision = confirmedRevision;
+		this.collectedRevision = collectedRevision;
 	}
 
 	public enum Outcome {

@@ -102,10 +102,11 @@ class NoticeImportController {
 		}
 	}
 
-	record ImportItem(String noticeNumber, String officialRevision, String outcome, String trackedNoticeId,
-			String reasonCode) {
+	record ImportItem(String noticeNumber, String officialRevision, String observedRevision, String confirmedRevision,
+			String collectedRevision, String outcome, String trackedNoticeId, String reasonCode) {
 		static ImportItem from(ItemResult item) {
-			return new ImportItem(item.noticeNumber(), item.officialRevision(), item.outcome().name(),
+			return new ImportItem(item.noticeNumber(), item.collectedRevision(), item.observedRevision(),
+					item.confirmedRevision(), item.collectedRevision(), item.outcome().name(),
 					item.trackedNoticeId() == null ? null : item.trackedNoticeId().toString(), item.reasonCode());
 		}
 	}

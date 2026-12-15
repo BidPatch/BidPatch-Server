@@ -58,9 +58,13 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 크롬 확장이 선택한 공고번호를 보내면 Spring은 조달청 OpenAPI에서 해당 번호의 최신 차수와 제출 마감일을 확인합니다. 추적할 수 있는 공고는 로그인한 사용자의 목록에 등록합니다. [조달청 입찰공고정보서비스](https://www.data.go.kr/data/15129394/openapi.do)
 
 - `BIDPATCH_G2B_SERVICE_KEY`에 활용 승인된 공공데이터포털 인증키를 설정합니다. 인증키는 Spring 환경에 보관합니다.
-- `BIDPATCH_STORAGE_ROOT`는 OpenAPI 응답에서 추출한 공개 메타데이터 JSON을 보존할 저장소 경로입니다. 기본값은 `./storage`입니다.
+- `BIDPATCH_STORAGE_ROOT`는 수집한 공고문과 첨부 원본을 보관하는 저장소 경로입니다. 기본값은 `./storage`입니다.
 - `BIDPATCH_API_ORIGINS`가 필요한 개발 환경에서는 설치된 실사용 확장의 `chrome-extension://<확장 ID>`를 등록합니다. 웹 주소는 `BIDPATCH_WEB_ORIGIN`으로 설정합니다.
 
-`POST /api/v1/tracked-notice-imports`는 `Idempotency-Key`와 `candidates`를 받아 작업을 등록하고, 결과 ID를 `202`로 반환합니다. `GET /api/v1/tracked-notice-imports/{importId}`에서 그 계정의 결과를 확인합니다. `GET /api/v1/tracked-notices`는 확인된 공고명, 차수, 마감일을 `publicMetadata`에 표시합니다. 원문 수집과 체크리스트 생성은 후속 단계이며, 원문 버전이 생길 때까지 `latestVersion`은 `null`입니다.
+`POST /api/v1/tracked-notice-imports`는 `Idempotency-Key`와 `candidates`를 받아 작업 ID를 `202`로 반환합니다. 워커는 공고를 추적 목록에 등록하고 원본을 가져옵니다. 가입한 사용자는 `GET /api/v1/tracked-notice-imports/{importId}`에서 자기 작업 결과를 확인할 수 있습니다.
+
+추적 목록과 상세는 `latestVersion`을 통해 마지막으로 저장된 공고명·공식 차수·기관·마감일을 제공합니다. 최초 원본 수집 전에는 공고번호와 수집 상태를 제공합니다. 이후 버전을 수집하는 동안에는 이전에 저장된 버전도 조회할 수 있습니다. `GET /api/v1/tracked-notices/{id}/versions`에서 버전 이력과 첨부를 조회합니다.
+
+가져오기 결과의 `observedRevision`은 확장이 선택한 차수, `confirmedRevision`은 OpenAPI에서 확인한 차수, `collectedRevision`은 실제 원본과 함께 저장된 차수입니다. 기존 응답의 `officialRevision`은 `collectedRevision`과 같습니다. 수집 가능한 공고문을 확인할 수 없거나 원본 저장이 실패한 경우에는 이전에 저장된 버전과 실패 상태를 제공합니다.
 
 실사용 확장은 [Client의 확장 설치 안내](https://github.com/BidPatch/BidPatch-Client/pull/9)에 따라 `dist`를 로드하고 이 Spring을 바라보게 빌드합니다. 현재 진행 중인 공개 공고로 등록을 검증하고, 종료된 공고에서는 추적 목록이 추가되지 않는지 확인합니다.
