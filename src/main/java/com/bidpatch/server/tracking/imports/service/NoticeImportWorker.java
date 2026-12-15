@@ -25,7 +25,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -43,55 +42,63 @@ public class NoticeImportWorker {
 			"COLLECTION_SUPERSEDED", "다른 작업이 공고 원문 수집을 진행하고 있습니다.", true);
 	private static final FailureDetails SAVE_FAILED = new FailureDetails(
 			"NOTICE_IMPORT_SAVE_FAILED", "추적 공고 또는 원문 버전을 저장하지 못했습니다.", true);
-	private final NoticeImportRepository imports;
-	private final NoticeImportItemRepository items;
-	private final NoticeRepository notices;
-	private final NoticeVersionRepository versions;
-	private final NoticeAttachmentRepository attachments;
-	private final TrackedNoticeRepository tracked;
-	private final G2bNoticeClient client;
-	private final NoticeOriginalCollector collector;
-	private final TransactionTemplate transaction;
+	private final NoticeImportRepository noticeImportRepository;
+	private final NoticeImportItemRepository noticeImportItemRepository;
+	private final NoticeRepository noticeRepository;
+	private final NoticeVersionRepository noticeVersionRepository;
+	private final NoticeAttachmentRepository noticeAttachmentRepository;
+	private final TrackedNoticeRepository trackedNoticeRepository;
+	private final G2bNoticeClient g2bNoticeClient;
+	private final NoticeOriginalCollector noticeOriginalCollector;
+	private final TransactionTemplate transactionTemplate;
 
-	NoticeImportWorker(NoticeImportRepository imports, NoticeImportItemRepository items, NoticeRepository notices,
-			NoticeVersionRepository versions, NoticeAttachmentRepository attachments, TrackedNoticeRepository tracked,
-			G2bNoticeClient client, NoticeOriginalCollector collector, PlatformTransactionManager transactionManager) {
-		this.imports = imports;
-		this.items = items;
-		this.notices = notices;
-		this.versions = versions;
-		this.attachments = attachments;
-		this.tracked = tracked;
-		this.client = client;
-		this.collector = collector;
-		this.transaction = new TransactionTemplate(transactionManager);
+	NoticeImportWorker(
+			NoticeImportRepository noticeImportRepository,
+			NoticeImportItemRepository noticeImportItemRepository,
+			NoticeRepository noticeRepository,
+			NoticeVersionRepository noticeVersionRepository,
+			NoticeAttachmentRepository noticeAttachmentRepository,
+			TrackedNoticeRepository trackedNoticeRepository,
+			G2bNoticeClient g2bNoticeClient,
+			NoticeOriginalCollector noticeOriginalCollector,
+			PlatformTransactionManager transactionManager
+	) {
+		this.noticeImportRepository = noticeImportRepository;
+		this.noticeImportItemRepository = noticeImportItemRepository;
+		this.noticeRepository = noticeRepository;
+		this.noticeVersionRepository = noticeVersionRepository;
+		this.noticeAttachmentRepository = noticeAttachmentRepository;
+		this.trackedNoticeRepository = trackedNoticeRepository;
+		this.g2bNoticeClient = g2bNoticeClient;
+		this.noticeOriginalCollector = noticeOriginalCollector;
+		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
 	@Scheduled(fixedDelayString = "${bidpatch.import.poll-delay-ms:2000}",
 			initialDelayString = "${bidpatch.import.poll-delay-ms:2000}")
 	public void processNext() {
-		if (!client.isConfigured()) {
+		if (!g2bNoticeClient.isConfigured()) {
 			return;
 		}
-		Claim claim = transaction.execute(status -> claimNext());
+		Claim claim = transactionTemplate.execute(status -> claimNext());
 		if (claim == null) {
 			return;
 		}
 		for (Candidate candidate : claim.candidates()) {
-			if (!Boolean.TRUE.equals(transaction.execute(status -> renew(claim)))) {
+			if (!Boolean.TRUE.equals(transactionTemplate.execute(status -> renew(claim)))) {
 				return;
 			}
 			if (!process(claim, candidate)) {
 				return;
 			}
 		}
-		transaction.executeWithoutResult(status -> finish(claim));
+		transactionTemplate.executeWithoutResult(status -> finish(claim));
 	}
 
 	private boolean process(Claim claim, Candidate candidate) {
 		Resolution resolution = resolve(candidate);
 		if (resolution.snapshot() == null) {
-			return Boolean.TRUE.equals(transaction.execute(status -> recordUncollected(claim, candidate, resolution)));
+			return Boolean.TRUE.equals(transactionTemplate.execute(status -> recordUncollected(claim, candidate, resolution)));
 		}
 
 		G2bNoticeSnapshot snapshot = resolution.snapshot();
@@ -103,7 +110,7 @@ public class NoticeImportWorker {
 		// The tracking row is visible while external files are collected, without holding a DB lock.
 		CollectionResult result;
 		try {
-			result = new CollectionResult(collector.collect(snapshot), null);
+			result = new CollectionResult(noticeOriginalCollector.collect(snapshot), null);
 		} catch (NoticeCollectionException ex) {
 			result = new CollectionResult(null, new FailureDetails(ex.code(), ex.getMessage(), ex.retryable()));
 		}
@@ -113,18 +120,18 @@ public class NoticeImportWorker {
 	private Claim claimNext() {
 		Instant now = Instant.now();
 		Instant staleBefore = now.minus(LEASE_TIMEOUT);
-		List<Long> ids = imports.findClaimableIds(NoticeImport.Status.QUEUED, NoticeImport.Status.RUNNING,
+		List<Long> ids = noticeImportRepository.findClaimableIds(NoticeImport.Status.QUEUED, NoticeImport.Status.RUNNING,
 				staleBefore, PageRequest.of(0, 1));
 		if (ids.isEmpty()) {
 			return null;
 		}
-		NoticeImport job = imports.findByIdForUpdate(ids.getFirst()).orElse(null);
+		NoticeImport job = noticeImportRepository.findByIdForUpdate(ids.getFirst()).orElse(null);
 		if (job == null || !job.canBeClaimed(staleBefore)) {
 			return null;
 		}
 		String token = UUID.randomUUID().toString();
 		job.claim(token, now);
-		List<Candidate> candidates = items.findByNoticeImport_IdOrderByPositionAsc(job.getId()).stream()
+		List<Candidate> candidates = noticeImportItemRepository.findByNoticeImport_IdOrderByPositionAsc(job.getId()).stream()
 				.filter(item -> item.getOutcome() == null)
 				.map(item -> new Candidate(item.getId(), item.getNoticeNumber(), item.getObservedRevision()))
 				.toList();
@@ -132,7 +139,7 @@ public class NoticeImportWorker {
 	}
 
 	private NoticeImport ownedJob(Claim claim) {
-		return imports.findByIdForUpdate(claim.importId())
+		return noticeImportRepository.findByIdForUpdate(claim.importId())
 				.filter(job -> job.isClaimedBy(claim.token())).orElse(null);
 	}
 
@@ -148,7 +155,7 @@ public class NoticeImportWorker {
 	private Resolution resolve(Candidate candidate) {
 		G2bNoticeSnapshot snapshot;
 		try {
-			snapshot = client.lookupLatest(candidate.number(), candidate.observedRevision()).orElse(null);
+			snapshot = g2bNoticeClient.lookupLatest(candidate.number(), candidate.observedRevision()).orElse(null);
 		} catch (G2bLookupException ex) {
 			return Resolution.failed(ex.code(), ex.getMessage(), ex.retryable());
 		}
@@ -167,13 +174,13 @@ public class NoticeImportWorker {
 	private StartCollection prepareWithRetry(Claim claim, Candidate candidate, G2bNoticeSnapshot snapshot) {
 		for (int attempt = 0; attempt < 2; attempt++) {
 			try {
-				return transaction.execute(status -> prepare(claim, candidate, snapshot));
+				return transactionTemplate.execute(status -> prepare(claim, candidate, snapshot));
 			} catch (DataIntegrityViolationException | PessimisticLockingFailureException ex) {
 				// A concurrent import may have created the notice between lookup and insertion.
 			}
 		}
 		Resolution failure = Resolution.failed(SAVE_FAILED.code(), SAVE_FAILED.detail(), SAVE_FAILED.retryable());
-		return Boolean.TRUE.equals(transaction.execute(status -> recordUncollected(claim, candidate, failure)))
+		return Boolean.TRUE.equals(transactionTemplate.execute(status -> recordUncollected(claim, candidate, failure)))
 				? StartCollection.FINISHED : StartCollection.LEASE_LOST;
 	}
 
@@ -182,10 +189,10 @@ public class NoticeImportWorker {
 		if (job == null) {
 			return false;
 		}
-		NoticeImportItem item = items.findById(candidate.id()).orElseThrow();
+		NoticeImportItem item = noticeImportItemRepository.findById(candidate.id()).orElseThrow();
 		if (item.getTrackedNoticeId() != null) {
 			// A resumed lease can fail to reload an original after tracking has already been recorded.
-			notices.findByNumberForUpdate(candidate.number()).filter(notice -> notice.isCollectingFor(job.getId()))
+			noticeRepository.findByNumberForUpdate(candidate.number()).filter(notice -> notice.isCollectingFor(job.getId()))
 					.ifPresent(notice -> notice.failCollection(resolution.failure() != null ? resolution.failure()
 							: new FailureDetails(resolution.reasonCode(), "수집할 원문을 찾지 못했습니다.", false)));
 		}
@@ -200,9 +207,9 @@ public class NoticeImportWorker {
 		if (job == null) {
 			return StartCollection.LEASE_LOST;
 		}
-		NoticeImportItem item = items.findById(candidate.id()).orElseThrow();
+		NoticeImportItem item = noticeImportItemRepository.findById(candidate.id()).orElseThrow();
 		Instant now = Instant.now();
-		Notice notice = notices.findByNumberForUpdate(snapshot.noticeNumber()).orElseGet(() -> notices.saveAndFlush(
+		Notice notice = noticeRepository.findByNumberForUpdate(snapshot.noticeNumber()).orElseGet(() -> noticeRepository.saveAndFlush(
 				new Notice(snapshot.noticeNumber(), snapshot.route(), snapshot.status(), now,
 						Notice.CollectionStatus.QUEUED, null, null)));
 		track(job.getUserId(), item, notice, snapshot.officialRevision(), now);
@@ -224,10 +231,10 @@ public class NoticeImportWorker {
 	}
 
 	private void track(Long userId, NoticeImportItem item, Notice notice, String confirmedRevision, Instant now) {
-		TrackedNotice track = tracked.findByUserIdAndNoticeId(userId, notice.getId()).orElse(null);
+		TrackedNotice track = trackedNoticeRepository.findByUserIdAndNoticeId(userId, notice.getId()).orElse(null);
 		Outcome outcome = Outcome.TRACKED;
 		if (track == null) {
-			track = tracked.save(new TrackedNotice(userId, notice.getId(), now, null));
+			track = trackedNoticeRepository.save(new TrackedNotice(userId, notice.getId(), now, null));
 		} else if (track.getUntrackedAt() != null) {
 			track.resumeTracking(now);
 		} else if (!track.getId().equals(item.getTrackedNoticeId()) || item.getTrackingOutcome() == null) {
@@ -242,13 +249,15 @@ public class NoticeImportWorker {
 			CollectionResult result) {
 		for (int attempt = 0; attempt < 2; attempt++) {
 			try {
-				return Boolean.TRUE.equals(transaction.execute(status -> completeCollection(claim, candidate, snapshot, result)));
+				return Boolean.TRUE.equals(transactionTemplate.execute(
+						status -> completeCollection(claim, candidate, snapshot, result)));
 			} catch (DataIntegrityViolationException | PessimisticLockingFailureException ex) {
 				// Any partial version write was rolled back with its attachments.
 			}
 		}
 		CollectionResult failed = new CollectionResult(null, SAVE_FAILED);
-		return Boolean.TRUE.equals(transaction.execute(status -> completeCollection(claim, candidate, snapshot, failed)));
+		return Boolean.TRUE.equals(transactionTemplate.execute(
+				status -> completeCollection(claim, candidate, snapshot, failed)));
 	}
 
 	private boolean completeCollection(Claim claim, Candidate candidate, G2bNoticeSnapshot snapshot,
@@ -257,8 +266,8 @@ public class NoticeImportWorker {
 		if (job == null) {
 			return false;
 		}
-		NoticeImportItem item = items.findById(candidate.id()).orElseThrow();
-		Notice notice = notices.findByNumberForUpdate(snapshot.noticeNumber()).orElseThrow();
+		NoticeImportItem item = noticeImportItemRepository.findById(candidate.id()).orElseThrow();
+		Notice notice = noticeRepository.findByNumberForUpdate(snapshot.noticeNumber()).orElseThrow();
 		NoticeVersion current = latestVersion(notice);
 		Instant now = Instant.now();
 		boolean reuse = current != null && (supersedes(current.getOfficialRevision(), snapshot.officialRevision())
@@ -283,17 +292,17 @@ public class NoticeImportWorker {
 	}
 
 	private NoticeVersion latestVersion(Notice notice) {
-		return versions.findFirstByNotice_IdOrderByVersionNumberDesc(notice.getId()).orElse(null);
+		return noticeVersionRepository.findFirstByNotice_IdOrderByVersionNumberDesc(notice.getId()).orElse(null);
 	}
 
 	private NoticeVersion saveVersion(Notice notice, NoticeVersion current, G2bNoticeSnapshot snapshot,
 			CollectedOriginals originals, Instant now) {
 		int number = current == null ? 1 : current.getVersionNumber() + 1;
-		NoticeVersion version = versions.save(new NoticeVersion(notice, number, snapshot.officialRevision(),
+		NoticeVersion version = noticeVersionRepository.save(new NoticeVersion(notice, number, snapshot.officialRevision(),
 				snapshot.noticeKind(), snapshot.title(), snapshot.noticeAgency(), snapshot.demandAgency(),
 				snapshot.publishedAt(), snapshot.bidDeadlineAt(), snapshot.sourceUrl(), originals.documentRef(),
 				originals.sourceMetadataHash(), originals.snapshotHash(), now));
-		attachments.saveAll(originals.attachments().stream()
+		noticeAttachmentRepository.saveAll(originals.attachments().stream()
 				.map(file -> new NoticeAttachment(version, file.fileName(), file.sourceUrl(), file.storageKey(), file.contentSha256()))
 				.toList());
 		return version;
@@ -322,7 +331,7 @@ public class NoticeImportWorker {
 		if (job == null) {
 			return;
 		}
-		List<NoticeImportItem> results = items.findByNoticeImport_IdOrderByPositionAsc(job.getId());
+		List<NoticeImportItem> results = noticeImportItemRepository.findByNoticeImport_IdOrderByPositionAsc(job.getId());
 		long failed = results.stream().filter(item -> item.getOutcome() == Outcome.FAILED).count();
 		NoticeImport.Status status = failed == 0 ? NoticeImport.Status.COMPLETED
 				: failed == results.size() ? NoticeImport.Status.FAILED : NoticeImport.Status.PARTIAL_FAILED;

@@ -1,5 +1,6 @@
 package com.bidpatch.server.shared.exception;
 
+import com.bidpatch.server.tracking.imports.service.NoticeImportException;
 import com.bidpatch.server.user.service.UserException;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
@@ -18,6 +19,11 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(UserException.class)
 	public ResponseEntity<ProblemDetail> handleUserException(UserException exception) {
 		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), exception.getRetryAfter());
+	}
+
+	@ExceptionHandler(NoticeImportException.class)
+	public ResponseEntity<ProblemDetail> handleNoticeImportException(NoticeImportException exception) {
+		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
 	}
 
 	@ExceptionHandler(HttpMessageNotReadableException.class)
