@@ -261,6 +261,33 @@ class NoticeImportWorkerTest {
 	}
 
 	@Test
+	void resumesUntrackedActiveNoticeButDoesNotReactivateUntrackedEndedNotice() {
+		register(1L, null, snapshot("003", Notice.Status.ACTIVE), originals("v1"));
+		TrackedNotice existingTracking = trackedNotices.get(55L);
+		Instant untrackedAt = Instant.parse("2026-12-15T05:00:00Z");
+		existingTracking.untrack(untrackedAt);
+
+		NoticeImport endedJob = createJob(410L);
+		NoticeImportItem endedItem = item(endedJob, 10L, NUMBER, null);
+		when(client.lookupLatest(NUMBER, null)).thenReturn(Optional.of(snapshot("003", Notice.Status.ENDED)));
+		worker(endedJob, List.of(endedItem)).processNext();
+
+		assertThat(endedItem.getOutcome()).isEqualTo(NoticeImportItem.Outcome.SKIPPED_ENDED);
+		assertThat(existingTracking.getUntrackedAt()).isEqualTo(untrackedAt);
+
+		NoticeImport activeJob = createJob(411L);
+		NoticeImportItem activeItem = item(activeJob, 11L, NUMBER, null);
+		G2bNoticeSnapshot activeSnapshot = snapshot("003", Notice.Status.ACTIVE);
+		when(client.lookupLatest(NUMBER, null)).thenReturn(Optional.of(activeSnapshot));
+		when(collector.collect(activeSnapshot)).thenReturn(originals("v1"));
+		worker(activeJob, List.of(activeItem)).processNext();
+
+		assertThat(activeItem.getOutcome()).isEqualTo(NoticeImportItem.Outcome.TRACKED);
+		assertThat(activeItem.getTrackedNoticeId()).isEqualTo(existingTracking.getId());
+		assertThat(existingTracking.getUntrackedAt()).isNull();
+	}
+
+	@Test
 	void idempotentStartReturnsAnExistingJobAndRejectsDifferentCandidates() {
 		UserRepository userRepository = mock(UserRepository.class);
 		when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(mock(User.class)));

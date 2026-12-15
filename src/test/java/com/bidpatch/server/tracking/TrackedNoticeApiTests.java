@@ -326,6 +326,111 @@ class TrackedNoticeApiTests {
 		}
 	}
 
+	@Test
+	void untracksOwnedNoticesIdempotentlyWithOwnershipIsolation() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		String ownerEmail = "untrack-owner-" + suffix + "@example.test";
+		String otherEmail = "untrack-other-" + suffix + "@example.test";
+		String password = "Test-Password1";
+		String ownerRedisKey = null;
+		String otherRedisKey = null;
+		List<Long> noticeIds = new ArrayList<>();
+		Long ownerId = null;
+		Long otherId = null;
+		try {
+			ownerId = signup(ownerEmail, password);
+			otherId = signup(otherEmail, password);
+			ownerRedisKey = "bidpatch:auth:" + ownerId;
+			otherRedisKey = "bidpatch:auth:" + otherId;
+			String ownerToken = login(ownerEmail, password);
+			String otherToken = login(otherEmail, password);
+
+			Instant now = Instant.parse("2026-12-15T06:00:00Z");
+			Notice activeNotice = noticeRepository.save(new Notice("R26BK-UA-" + suffix,
+					Notice.ProcurementRoute.SERVICE, Notice.Status.ACTIVE, now,
+					Notice.CollectionStatus.READY, null, now));
+			Notice endedNotice = noticeRepository.save(new Notice("R26BK-UE-" + suffix,
+					Notice.ProcurementRoute.SERVICE, Notice.Status.ENDED, now,
+					Notice.CollectionStatus.READY, null, now));
+			noticeIds.addAll(List.of(activeNotice.getId(), endedNotice.getId()));
+
+			TrackedNotice ownerActive = trackedNoticeRepository.save(
+					new TrackedNotice(ownerId, activeNotice.getId(), now, null));
+			TrackedNotice ownerEnded = trackedNoticeRepository.save(
+					new TrackedNotice(ownerId, endedNotice.getId(), now.plusSeconds(1), null));
+			TrackedNotice otherActive = trackedNoticeRepository.save(
+					new TrackedNotice(otherId, activeNotice.getId(), now, null));
+			TrackedNotice otherEnded = trackedNoticeRepository.save(
+					new TrackedNotice(otherId, endedNotice.getId(), now, null));
+
+			// 1. Single untrack on an ENDED notice + idempotent repeat + ownership isolation
+			HttpResponse<String> singleEndedUntrack = send(
+					"/tracked-notices/" + ownerEnded.getId(), "DELETE", null, ownerToken, null);
+			assertThat(singleEndedUntrack.statusCode()).isEqualTo(204);
+			assertThat(singleEndedUntrack.headers().firstValue("Cache-Control")).hasValue("no-store");
+
+			Instant firstUntrackedAt = trackedNoticeRepository.findById(ownerEnded.getId()).orElseThrow().getUntrackedAt();
+			assertThat(firstUntrackedAt).isNotNull();
+			assertThat(send("/tracked-notices/" + ownerEnded.getId(), "GET", null, ownerToken, null).statusCode())
+					.isEqualTo(404);
+			assertThat(json.readTree(send("/tracked-notices?status=ENDED", "GET", null, ownerToken, null).body())
+					.path("items")).isEmpty();
+
+			HttpResponse<String> repeatSingleUntrack = send(
+					"/tracked-notices/" + ownerEnded.getId(), "DELETE", null, ownerToken, null);
+			assertThat(repeatSingleUntrack.statusCode()).isEqualTo(204);
+			assertThat(trackedNoticeRepository.findById(ownerEnded.getId()).orElseThrow().getUntrackedAt())
+					.isEqualTo(firstUntrackedAt);
+
+			assertThat(send("/tracked-notices/" + otherEnded.getId(), "GET", null, otherToken, null).statusCode())
+					.isEqualTo(200);
+
+			// 2. Foreign or missing ID returns 404 RESOURCE_NOT_FOUND ProblemDetail
+			HttpResponse<String> foreignDelete = send(
+					"/tracked-notices/" + otherEnded.getId(), "DELETE", null, ownerToken, null);
+			assertThat(foreignDelete.statusCode()).isEqualTo(404);
+			assertThat(json.readTree(foreignDelete.body()).path("code").stringValue()).isEqualTo("RESOURCE_NOT_FOUND");
+
+			HttpResponse<String> missingDelete = send("/tracked-notices/99999999", "DELETE", null, ownerToken, null);
+			assertThat(missingDelete.statusCode()).isEqualTo(404);
+			assertThat(json.readTree(missingDelete.body()).path("code").stringValue()).isEqualTo("RESOURCE_NOT_FOUND");
+
+			// 3. Single untrack on ACTIVE notice + reactivation restores visibility
+			HttpResponse<String> singleActiveUntrack = send(
+					"/tracked-notices/" + ownerActive.getId(), "DELETE", null, ownerToken, null);
+			assertThat(singleActiveUntrack.statusCode()).isEqualTo(204);
+			assertThat(send("/tracked-notices/" + ownerActive.getId(), "GET", null, ownerToken, null).statusCode())
+					.isEqualTo(404);
+			assertThat(send("/tracked-notices/" + otherActive.getId(), "GET", null, otherToken, null).statusCode())
+					.isEqualTo(200);
+
+			TrackedNotice toReactivate = trackedNoticeRepository.findById(ownerActive.getId()).orElseThrow();
+			toReactivate.resumeTracking(Instant.now());
+			trackedNoticeRepository.save(toReactivate);
+			assertThat(send("/tracked-notices/" + ownerActive.getId(), "GET", null, ownerToken, null).statusCode())
+					.isEqualTo(200);
+
+			// 4. Deleted account JWT returns 401 AUTH_REQUIRED ProblemDetail on DELETE
+			jdbc.update("delete from tracked_notices where user_id = ?", ownerId);
+			jdbc.update("delete from users where id = ?", ownerId);
+
+			HttpResponse<String> deletedSingle = send(
+					"/tracked-notices/" + ownerActive.getId(), "DELETE", null, ownerToken, null);
+			assertThat(deletedSingle.statusCode()).isEqualTo(401);
+			assertThat(deletedSingle.headers().firstValue("WWW-Authenticate")).hasValue("Bearer");
+			assertThat(json.readTree(deletedSingle.body()).path("code").stringValue()).isEqualTo("AUTH_REQUIRED");
+		} finally {
+			if (ownerRedisKey != null) redisTemplate.delete(ownerRedisKey);
+			if (otherRedisKey != null) redisTemplate.delete(otherRedisKey);
+			if (ownerId != null) jdbc.update("delete from tracked_notices where user_id = ?", ownerId);
+			if (otherId != null) jdbc.update("delete from tracked_notices where user_id = ?", otherId);
+			for (Long noticeId : noticeIds) {
+				jdbc.update("delete from notices where id = ?", noticeId);
+			}
+			jdbc.update("delete from users where email in (?, ?)", ownerEmail, otherEmail);
+		}
+	}
+
 	private Long signup(String email, String password) throws Exception {
 		HttpResponse<String> response = send("/auth/signup", "POST",
 				"{\"name\":\"테스트\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}", null, null);
