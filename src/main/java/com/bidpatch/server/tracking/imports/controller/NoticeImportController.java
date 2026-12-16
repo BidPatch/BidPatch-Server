@@ -6,6 +6,9 @@ import com.bidpatch.server.tracking.imports.dto.NoticeImportResultResponse;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.User;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -29,8 +32,9 @@ class NoticeImportController {
 	@PostMapping
 	ResponseEntity<CreateNoticeImportResponse> createNoticeImport(
 			@User UserSummary user,
-			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-			@RequestBody CreateNoticeImportRequest request
+			@RequestHeader(value = "Idempotency-Key", required = false)
+			@NotNull @Pattern(regexp = NoticeImportService.IDEMPOTENCY_KEY_PATTERN) String idempotencyKey,
+			@Valid @RequestBody CreateNoticeImportRequest request
 	) {
 		CreateNoticeImportResponse response = noticeImportService.createNoticeImport(
 				user.userId(), idempotencyKey, request.candidates());

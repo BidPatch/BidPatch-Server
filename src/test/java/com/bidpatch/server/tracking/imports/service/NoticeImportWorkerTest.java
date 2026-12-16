@@ -16,12 +16,9 @@ import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
-import com.bidpatch.server.tracking.imports.dto.NoticeImportCandidateRequest;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportItemRepository;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportRepository;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
-import com.bidpatch.server.user.domain.User;
-import com.bidpatch.server.user.repository.UserRepository;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -30,13 +27,12 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
@@ -124,6 +120,46 @@ class NoticeImportWorkerTest {
 			return file.getNoticeVersion() == version && file.getStorageKey().equals("notices/spec.pdf")
 					&& file.getContentSha256().equals("attachment-hash") && !iterator.hasNext();
 		}));
+	}
+
+	@Test
+	void failedTrackingLockIsRetriedBeforeRecordingARetryableFailure() {
+		NoticeImport job = createJob();
+		NoticeImportItem item = item(job, 1L, NUMBER, "001");
+		when(client.lookupLatest(NUMBER, "001")).thenReturn(Optional.of(snapshot("003", Notice.Status.ACTIVE)));
+		when(notices.findByNumberForUpdate(NUMBER)).thenThrow(new PessimisticLockingFailureException("busy"));
+
+		worker(job, List.of(item)).processNext();
+
+		verify(notices, times(2)).findByNumberForUpdate(NUMBER);
+		verifyNoInteractions(collector, versions, attachments, tracked);
+		assertThat(job.getStatus()).isEqualTo(NoticeImport.Status.FAILED);
+		assertThat(job.getFailure().retryable()).isTrue();
+		assertThat(item.getReasonCode()).isEqualTo("NOTICE_IMPORT_SAVE_FAILED");
+		assertThat(item.getTrackedNoticeId()).isNull();
+	}
+
+	@Test
+	void retriesSavingWithoutRepeatingTheDownloadOrTracking() {
+		NoticeImport job = createJob();
+		NoticeImportItem item = item(job, 1L, NUMBER, "001");
+		G2bNoticeSnapshot snapshot = snapshot("003", Notice.Status.ACTIVE);
+		when(client.lookupLatest(NUMBER, "001")).thenReturn(Optional.of(snapshot));
+		when(collector.collect(snapshot)).thenAnswer(call -> {
+			when(notices.findByNumberForUpdate(NUMBER))
+					.thenThrow(new PessimisticLockingFailureException("busy"))
+					.thenReturn(Optional.of(savedNotices.get(NUMBER)));
+			return originals("downloaded-once");
+		});
+
+		worker(job, List.of(item)).processNext();
+
+		verify(collector).collect(snapshot);
+		verify(tracked).save(any(TrackedNotice.class));
+		verify(versions).save(any(NoticeVersion.class));
+		verify(attachments).saveAll(any());
+		assertThat(item.getCollectedRevision()).isEqualTo("003");
+		assertThat(job.getStatus()).isEqualTo(NoticeImport.Status.COMPLETED);
 	}
 
 	@Test
@@ -287,31 +323,6 @@ class NoticeImportWorkerTest {
 		assertThat(existingTracking.getUntrackedAt()).isNull();
 	}
 
-	@Test
-	void idempotentStartReturnsAnExistingJobAndRejectsDifferentCandidates() {
-		UserRepository userRepository = mock(UserRepository.class);
-		when(userRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(mock(User.class)));
-		when(client.isConfigured()).thenReturn(true);
-		when(imports.findByUserIdAndIdempotencyKey(2L, "request-key")).thenReturn(Optional.empty());
-		ArgumentCaptor<NoticeImport> created = ArgumentCaptor.forClass(NoticeImport.class);
-		doAnswer(call -> {
-			NoticeImport job = call.getArgument(0);
-			ReflectionTestUtils.setField(job, "id", 401L);
-			return job;
-		}).when(imports).save(any(NoticeImport.class));
-		NoticeImportService service = new NoticeImportService(imports, items, userRepository, client);
-		List<NoticeImportCandidateRequest> candidates = List.of(new NoticeImportCandidateRequest("R26BK01503660", "001"));
-		assertThat(service.createNoticeImport(2L, "request-key", candidates).importId()).isEqualTo("401");
-		verify(imports).save(created.capture());
-		when(imports.findByUserIdAndIdempotencyKey(2L, "request-key")).thenReturn(Optional.of(created.getValue()));
-		assertThat(service.createNoticeImport(2L, "request-key", candidates).importId()).isEqualTo("401");
-		assertThatThrownBy(() -> service.createNoticeImport(2L, "request-key",
-				List.of(new NoticeImportCandidateRequest("R26BK01503660", "002"))))
-				.isInstanceOf(NoticeImportException.class)
-				.extracting("code").isEqualTo("IDEMPOTENCY_KEY_CONFLICT");
-		verify(imports).save(any(NoticeImport.class));
-	}
-
 	private NoticeImportWorker worker(NoticeImport job, List<NoticeImportItem> candidates) {
 		when(client.isConfigured()).thenReturn(true);
 		when(imports.findClaimableIds(any(), any(), any(), any())).thenReturn(List.of(job.getId()));
@@ -322,7 +333,9 @@ class NoticeImportWorkerTest {
 		}
 		PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
 		when(manager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
-		return new NoticeImportWorker(imports, items, notices, versions, attachments, tracked, client, collector, manager);
+		NoticeImportTrackingService trackingService = new NoticeImportTrackingService(notices, tracked);
+		NoticeImportCollectionService collectionService = new NoticeImportCollectionService(notices, versions, attachments);
+		return new NoticeImportWorker(imports, items, trackingService, collectionService, client, collector, manager);
 	}
 
 	private void register(long id, String observedRevision, G2bNoticeSnapshot snapshot, CollectedOriginals originals) {

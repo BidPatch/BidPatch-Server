@@ -3,6 +3,7 @@ package com.bidpatch.server.tracking.imports.service;
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
+import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportRequest;
 import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportResponse;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportCandidateRequest;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportItemResponse;
@@ -17,9 +18,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -29,7 +30,12 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class NoticeImportService {
 
-	private static final int MAX_CANDIDATES = 100;
+	public static final String IDEMPOTENCY_KEY_PATTERN = "[\\x21-\\x7E]{1,255}";
+	private static final Pattern IDEMPOTENCY_KEY_REGEX = Pattern.compile(IDEMPOTENCY_KEY_PATTERN);
+	private static final Pattern NOTICE_NUMBER_REGEX =
+			Pattern.compile(NoticeImportCandidateRequest.NOTICE_NUMBER_PATTERN);
+	private static final Pattern OFFICIAL_REVISION_REGEX =
+			Pattern.compile(NoticeImportCandidateRequest.OFFICIAL_REVISION_PATTERN);
 	private final NoticeImportRepository noticeImportRepository;
 	private final NoticeImportItemRepository noticeImportItemRepository;
 	private final UserRepository userRepository;
@@ -41,15 +47,11 @@ public class NoticeImportService {
 			String idempotencyKey,
 			List<NoticeImportCandidateRequest> candidates
 	) {
-		if (idempotencyKey == null || idempotencyKey.isEmpty() || idempotencyKey.length() > 255
-				|| idempotencyKey.chars().anyMatch(value -> value < 33 || value > 126)) {
+		if (idempotencyKey == null || !IDEMPOTENCY_KEY_REGEX.matcher(idempotencyKey).matches()) {
 			throw NoticeImportException.invalidRequest();
 		}
 		List<NoticeImportCandidateRequest> normalized = normalizeCandidates(candidates);
-		byte[] payload = normalized.stream()
-				.map(candidate -> candidate.noticeNumber() + ":" + Objects.toString(candidate.officialRevision(), ""))
-				.collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8);
-		String fingerprint = sha256(payload);
+		String fingerprint = requestFingerprint(normalized);
 
 		// Holding the account row serializes creation for a given user before the unique index is reached.
 		if (userRepository.findByIdForUpdate(userId).isEmpty()) {
@@ -91,26 +93,33 @@ public class NoticeImportService {
 		return NoticeImportResultResponse.from(job, items);
 	}
 
-	private static List<NoticeImportCandidateRequest> normalizeCandidates(List<NoticeImportCandidateRequest> candidates) {
-		if (candidates == null || candidates.isEmpty() || candidates.size() > MAX_CANDIDATES) {
+	private static List<NoticeImportCandidateRequest> normalizeCandidates(
+			List<NoticeImportCandidateRequest> candidates
+	) {
+		if (candidates == null || candidates.isEmpty()
+				|| candidates.size() > CreateNoticeImportRequest.MAX_CANDIDATES) {
 			throw NoticeImportException.invalidRequest();
 		}
 		List<NoticeImportCandidateRequest> normalized = new ArrayList<>(candidates.size());
 		for (NoticeImportCandidateRequest candidate : candidates) {
 			if (candidate == null || candidate.noticeNumber() == null
-					|| !candidate.noticeNumber().matches("[A-Za-z0-9-]{1,64}")) {
+					|| !NOTICE_NUMBER_REGEX.matcher(candidate.noticeNumber()).matches()) {
 				throw NoticeImportException.invalidRequest();
 			}
 			String revision = candidate.officialRevision();
-			if (revision != null && !revision.matches("[0-9]{1,3}")) {
+			if (revision != null && !OFFICIAL_REVISION_REGEX.matcher(revision).matches()) {
 				throw NoticeImportException.invalidRequest();
 			}
-			normalized.add(new NoticeImportCandidateRequest(candidate.noticeNumber().toUpperCase(Locale.ROOT), revision));
+			normalized.add(candidate.normalized());
 		}
 		return normalized;
 	}
 
-	private static String sha256(byte[] payload) {
+	private static String requestFingerprint(List<NoticeImportCandidateRequest> candidates) {
+		// Order and leading zeros must match requests stored before the DTO validation change.
+		byte[] payload = candidates.stream()
+				.map(candidate -> candidate.noticeNumber() + ":" + Objects.toString(candidate.officialRevision(), ""))
+				.collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8);
 		try {
 			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
 		} catch (NoSuchAlgorithmException exception) {
