@@ -44,8 +44,8 @@ class NoticeOriginalCollectorTest {
 			return URI.create(BODY).equals(source) ? ok(PDF) : ok(word);
 		});
 		CollectedOriginals first = collector.collect(snapshot("003", PORTAL, """
-				{"ntceSpecDocUrl1":"%s","ntceSpecDocFileNm1":"제안요청서.docx",
-				 "ntceSpecDocUrl2":"%s","ntceSpecDocFileNm2":"입찰 정정공고문.pdf"}
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"제안요청서.docx",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"입찰 정정공고문.pdf"}
 				""".formatted(RFP, BODY)));
 		assertEquals(List.of(URI.create(BODY), URI.create(RFP)), downloads);
 		assertTrue(first.documentRef().endsWith(".pdf"));
@@ -65,12 +65,12 @@ class NoticeOriginalCollectorTest {
 		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) ->
 				ok(source.getPath().equals("/download/notice") ? PDF : bytes("%PDF-1.6\nrequirements\n%%EOF")));
 		String original = """
-				{"ntceSpecDocUrl1":"%s","ntceSpecDocFileNm1":"입찰공고문.pdf",
-				 "ntceSpecDocUrl2":"%s","ntceSpecDocFileNm2":"설명자료.pdf","chgDt":"today","opengDt":"202606011000"}
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"입찰공고문.pdf",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"설명자료.pdf","chgDt":"today","opengDt":"202606011000"}
 				""".formatted(BODY, RFP);
 		String reordered = """
-				{"ntceSpecDocUrl2":"%s?v=2","ntceSpecDocFileNm2":"입찰공고문.pdf",
-				 "ntceSpecDocUrl1":"%s?v=2","ntceSpecDocFileNm1":"설명자료.pdf","chgDt":"tomorrow","opengDt":"202606011000"}
+				{"ntceSpecDocUrl2":"%s?v=2","ntceSpecFileNm2":"입찰공고문.pdf",
+				 "ntceSpecDocUrl1":"%s?v=2","ntceSpecFileNm1":"설명자료.pdf","chgDt":"tomorrow","opengDt":"202606011000"}
 				""".formatted(BODY, RFP);
 		CollectedOriginals first = collector.collect(snapshot("003", PORTAL, original));
 		CollectedOriginals next = collector.collect(snapshot("003", PORTAL, reordered));
@@ -90,8 +90,8 @@ class NoticeOriginalCollectorTest {
 			return ok(URI.create(BODY).equals(source) ? PDF : earlier);
 		});
 		CollectedOriginals result = collector.collect(snapshot("003", PORTAL, """
-				{"ntceSpecDocUrl1":"%s","ntceSpecDocFileNm1":"용역 입찰공고.pdf",
-				 "ntceSpecDocUrl2":"%s","ntceSpecDocFileNm2":"용역 입찰 재정정공고.pdf"}
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"용역 입찰공고.pdf",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"용역 입찰 재정정공고.pdf"}
 				""".formatted(RFP, BODY)));
 		assertEquals(List.of(URI.create(BODY), URI.create(RFP)), downloads);
 		assertArrayEquals(PDF, Files.readAllBytes(directory.resolve(result.documentRef())));
@@ -153,12 +153,78 @@ class NoticeOriginalCollectorTest {
 	}
 
 	@Test
+	void fallsBackToStandardNoticeDocUrlAndDecodesContentDispositionFileNames() throws IOException {
+		byte[] hwpx = archive("Contents/content.hpf");
+		List<URI> downloads = new ArrayList<>();
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) -> {
+			downloads.add(source);
+			if (URI.create(BODY).equals(source)) {
+				return new Download(200, "application/octet-stream", hwpx,
+						"attachment;filename=%EA%B3%B5%EA%B3%A0%EB%AC%B8%282027%29.hwpx;");
+			}
+			return new Download(200, "application/pdf", PDF,
+					"attachment; filename*=UTF-8''%EC%82%AC%EC%97%85%EC%95%88%EB%82%B4.pdf");
+		});
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"stdNtceDocUrl":"%s",
+				 "ntceSpecDocUrl1":"%s",
+				 "ntceSpecDocUrl2":"%s"}
+				""".formatted(BODY, BODY, RFP)));
+
+		assertEquals(List.of(URI.create(BODY), URI.create(RFP)), downloads);
+		assertTrue(result.documentRef().endsWith(".hwpx"));
+		assertEquals(2, result.attachments().size());
+		assertEquals("공고문(2027).hwpx", result.attachments().get(0).fileName());
+		assertEquals(result.documentRef(), result.attachments().get(0).storageKey());
+		assertEquals("사업안내.pdf", result.attachments().get(1).fileName());
+		assertTrue(result.attachments().get(1).storageKey().endsWith(".pdf"));
+	}
+
+	@Test
+	void acceptsLegacyNtceSpecDocFileNmMetadataForBackwardCompatibility() {
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) -> ok(PDF));
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecDocFileNm1":"입찰공고문.pdf"}
+				""".formatted(BODY)));
+
+		assertTrue(result.documentRef().endsWith(".pdf"));
+		assertEquals("입찰공고문.pdf", result.attachments().getFirst().fileName());
+	}
+
+	@Test
+	void storesLegacyOleHwpAttachmentsUploadedWithHwpxExtensionAsHwp() throws IOException {
+		byte[] legacyHwp = new byte[] {
+				(byte) 0xd0, (byte) 0xcf, 0x11, (byte) 0xe0, (byte) 0xa1, (byte) 0xb1, 0x1a, (byte) 0xe1,
+				0x00, 0x00, 0x00, 0x00
+		};
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) ->
+				URI.create(BODY).equals(source) ? ok(PDF) : ok(legacyHwp));
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"제안요청서.hwpx"}
+				""".formatted(BODY, RFP)));
+
+		assertEquals(2, result.attachments().size());
+		CollectedAttachment rfp = result.attachments().get(1);
+		assertEquals("제안요청서.hwpx", rfp.fileName());
+		assertTrue(rfp.storageKey().endsWith(".hwp"));
+		assertArrayEquals(legacyHwp, Files.readAllBytes(directory.resolve(rfp.storageKey())));
+
+		NoticeCollectionException unknownOle = assertThrows(NoticeCollectionException.class,
+				() -> collector.collect(snapshot("000", PORTAL, """
+						{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf",
+						 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"unknown.bin"}
+						""".formatted(BODY, RFP))));
+		assertEquals("NOTICE_ATTACHMENT_INVALID", unknownOle.code());
+	}
+
+	@Test
 	void rejectsAnArchiveThatIsNotTheOfficeDocumentNamedByApi() throws IOException {
 		byte[] nonWord = archive("random.txt");
 		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) -> ok(nonWord));
 		NoticeCollectionException error = assertThrows(NoticeCollectionException.class,
 				() -> collector.collect(snapshot("003", PORTAL, """
-						{"ntceSpecDocUrl1":"%s","ntceSpecDocFileNm1":"정정공고문.docx"}
+						{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"정정공고문.docx"}
 						""".formatted(BODY))));
 		assertEquals("NOTICE_ORIGINAL_ARCHIVE_INVALID", error.code());
 		assertFalse(error.retryable());

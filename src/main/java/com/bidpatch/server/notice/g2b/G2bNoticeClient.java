@@ -215,10 +215,15 @@ public class G2bNoticeClient {
 			putIfPresent(metadata, field, text(row, field));
 		}
 		putIfPresent(metadata, "bidNtceDtlUrl", source);
+		putIfPresent(metadata, "stdNtceDocUrl", safeSource(text(row, "stdNtceDocUrl")));
 		for (int index = 1; index <= 10; index++) {
 			String url = safeSource(text(row, "ntceSpecDocUrl" + index));
 			if (url != null) {
-				putIfPresent(metadata, "ntceSpecDocFileNm" + index, text(row, "ntceSpecDocFileNm" + index));
+				String fileName = text(row, "ntceSpecFileNm" + index);
+				if (fileName == null) {
+					fileName = text(row, "ntceSpecDocFileNm" + index);
+				}
+				putIfPresent(metadata, "ntceSpecFileNm" + index, fileName);
 				metadata.put("ntceSpecDocUrl" + index, url);
 			}
 		}

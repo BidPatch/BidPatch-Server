@@ -37,6 +37,8 @@ class G2bNoticeClientTest {
 		assertEquals(Notice.Status.ACTIVE, notice.status());
 		assertEquals("https://www.g2b.go.kr/link/notice/", notice.sourceUrl());
 		assertTrue(notice.sourceMetadataJson().contains("ntceSpecDocUrl1"));
+		assertTrue(notice.sourceMetadataJson().contains("\"ntceSpecFileNm1\":\"정정공고.pdf\""));
+		assertTrue(notice.sourceMetadataJson().contains("\"stdNtceDocUrl\":\"https://www.g2b.go.kr/attachment/1\""));
 		assertFalse(notice.sourceMetadataJson().contains("should-not-be-stored"));
 		assertEquals(1, requests.size());
 		URI uri = requests.getFirst();
@@ -114,6 +116,24 @@ class G2bNoticeClientTest {
 				assertThrows(G2bLookupException.class, () -> malformed.lookupLatest(NUMBER, null)).code());
 	}
 
+	@Test
+	void dropsUnsafeStandardNoticeDocumentUrlAndAcceptsLegacyAttachmentNameFallback() {
+		G2bNoticeClient client = client("opaque-key", uri -> result("""
+				{
+				  "bidNtceNo":"%s","bidNtceOrd":"001","ntceKindNm":"등록공고",
+				  "bidNtceNm":"공고명","bidNtceDt":"2026-05-21 10:00:00","bidClseDt":"2026-05-27 17:00:00",
+				  "bidNtceDtlUrl":"https://www.g2b.go.kr/link/notice/",
+				  "stdNtceDocUrl":"http://www.g2b.go.kr/insecure-doc",
+				  "ntceSpecDocFileNm1":"레거시공고.pdf","ntceSpecDocUrl1":"https://www.g2b.go.kr/attachment/1"
+				}
+				""".formatted(NUMBER), 1));
+
+		G2bNoticeSnapshot notice = client.lookupLatest(NUMBER, null).orElseThrow();
+
+		assertFalse(notice.sourceMetadataJson().contains("stdNtceDocUrl"));
+		assertTrue(notice.sourceMetadataJson().contains("\"ntceSpecFileNm1\":\"레거시공고.pdf\""));
+	}
+
 	private static G2bNoticeClient client(String key, G2bNoticeClient.Transport transport) {
 		return new G2bNoticeClient(key, CLOCK, transport);
 	}
@@ -131,7 +151,8 @@ class G2bNoticeClientTest {
 				  "bidNtceNm":"무예 백과 데이터베이스 구축 용역","ntceInsttNm":"유네스코국제무예센터",
 				  "bidNtceDt":"2026-05-21 10:00:00","bidClseDt":"%s",
 				  "bidNtceDtlUrl":"https://www.g2b.go.kr/link/notice/","serviceKey":"should-not-be-stored",
-				  "ntceSpecDocFileNm1":"정정공고.pdf","ntceSpecDocUrl1":"https://www.g2b.go.kr/attachment/1"
+				  "stdNtceDocUrl":"https://www.g2b.go.kr/attachment/1",
+				  "ntceSpecFileNm1":"정정공고.pdf","ntceSpecDocUrl1":"https://www.g2b.go.kr/attachment/1"
 				}
 				""".formatted(NUMBER, revision, kind, deadline);
 	}
