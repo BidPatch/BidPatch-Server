@@ -330,7 +330,8 @@ public class NoticeOriginalCollector {
 			if (OLE_FORMATS.contains(extension)) {
 				return extension;
 			}
-			if (mime.contains("hwp")) {
+			// G2B agencies sometimes upload legacy OLE2 HWP files with a .hwpx filename.
+			if ("hwpx".equals(extension) || mime.contains("hwp")) {
 				return "hwp";
 			}
 			if (mime.contains("msword")) {

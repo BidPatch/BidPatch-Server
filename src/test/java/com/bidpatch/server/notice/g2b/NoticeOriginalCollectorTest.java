@@ -192,6 +192,33 @@ class NoticeOriginalCollectorTest {
 	}
 
 	@Test
+	void storesLegacyOleHwpAttachmentsUploadedWithHwpxExtensionAsHwp() throws IOException {
+		byte[] legacyHwp = new byte[] {
+				(byte) 0xd0, (byte) 0xcf, 0x11, (byte) 0xe0, (byte) 0xa1, (byte) 0xb1, 0x1a, (byte) 0xe1,
+				0x00, 0x00, 0x00, 0x00
+		};
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) ->
+				URI.create(BODY).equals(source) ? ok(PDF) : ok(legacyHwp));
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"제안요청서.hwpx"}
+				""".formatted(BODY, RFP)));
+
+		assertEquals(2, result.attachments().size());
+		CollectedAttachment rfp = result.attachments().get(1);
+		assertEquals("제안요청서.hwpx", rfp.fileName());
+		assertTrue(rfp.storageKey().endsWith(".hwp"));
+		assertArrayEquals(legacyHwp, Files.readAllBytes(directory.resolve(rfp.storageKey())));
+
+		NoticeCollectionException unknownOle = assertThrows(NoticeCollectionException.class,
+				() -> collector.collect(snapshot("000", PORTAL, """
+						{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf",
+						 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"unknown.bin"}
+						""".formatted(BODY, RFP))));
+		assertEquals("NOTICE_ATTACHMENT_INVALID", unknownOle.code());
+	}
+
+	@Test
 	void rejectsAnArchiveThatIsNotTheOfficeDocumentNamedByApi() throws IOException {
 		byte[] nonWord = archive("random.txt");
 		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) -> ok(nonWord));
