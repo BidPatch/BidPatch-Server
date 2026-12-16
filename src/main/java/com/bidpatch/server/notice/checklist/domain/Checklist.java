@@ -72,6 +72,45 @@ public class Checklist {
 		this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
 	}
 
+	public static Checklist queued(NoticeVersion noticeVersion, Instant now) {
+		return new Checklist(noticeVersion, Status.QUEUED, null, null, now, now);
+	}
+
+	public void markRunning(Instant now) {
+		Objects.requireNonNull(now, "now");
+		if (this.status == Status.QUEUED) {
+			this.status = Status.RUNNING;
+			this.failure = null;
+			this.updatedAt = now;
+		}
+	}
+
+	public void requeue(Instant now) {
+		Objects.requireNonNull(now, "now");
+		if (this.status != Status.READY) {
+			this.status = Status.QUEUED;
+			this.failure = null;
+			this.updatedAt = now;
+		}
+	}
+
+	public void markReady(List<SubmissionUnit> submissionUnits, Instant now) {
+		Objects.requireNonNull(submissionUnits, "submissionUnits");
+		Objects.requireNonNull(now, "now");
+		this.status = Status.READY;
+		this.failure = null;
+		this.submissionUnits = List.copyOf(submissionUnits);
+		this.updatedAt = now;
+	}
+
+	public void markFailed(FailureDetails failure, Instant now) {
+		Objects.requireNonNull(failure, "failure");
+		Objects.requireNonNull(now, "now");
+		this.status = Status.FAILED;
+		this.failure = failure;
+		this.updatedAt = now;
+	}
+
 	public Long getId() {
 		return id;
 	}

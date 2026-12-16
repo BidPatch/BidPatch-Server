@@ -76,6 +76,12 @@ public class AnalysisAttempt {
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
+	@Column(name = "poll_count", nullable = false, columnDefinition = "int not null default 0")
+	private int pollCount;
+
+	@Column(name = "not_found_count", nullable = false, columnDefinition = "int not null default 0")
+	private int notFoundCount;
+
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "checklist_id", insertable = false, updatable = false,
 			foreignKey = @ForeignKey(name = "fk_analysis_attempts_checklist_id"))
@@ -118,6 +124,84 @@ public class AnalysisAttempt {
 		this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt");
 		this.failure = failure;
 		this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
+		this.pollCount = 0;
+		this.notFoundCount = 0;
+	}
+
+	public static AnalysisAttempt queuedForChecklist(
+			Long checklistId,
+			Long noticeVersionId,
+			int attemptNumber,
+			Instant now,
+			Instant nextRunAt,
+			Instant expiresAt
+	) {
+		Objects.requireNonNull(checklistId, "checklistId");
+		Objects.requireNonNull(noticeVersionId, "noticeVersionId");
+		if (attemptNumber <= 0) {
+			throw new IllegalArgumentException("attemptNumber must be positive");
+		}
+		String key = "analysis:initial_checklist:" + noticeVersionId + ":" + attemptNumber;
+		return new AnalysisAttempt(
+				checklistId,
+				null,
+				null,
+				attemptNumber,
+				key,
+				null,
+				Status.QUEUED,
+				Objects.requireNonNull(nextRunAt, "nextRunAt"),
+				Objects.requireNonNull(expiresAt, "expiresAt"),
+				null,
+				Objects.requireNonNull(now, "now")
+		);
+	}
+
+	public void leaseUntil(Instant leaseUntil) {
+		this.nextRunAt = Objects.requireNonNull(leaseUntil, "leaseUntil");
+	}
+
+	public void markSubmitted(String analysisId, Instant nextRunAt) {
+		if (analysisId == null || analysisId.isBlank()) {
+			throw new IllegalArgumentException("analysisId must not be blank");
+		}
+		this.analysisId = analysisId;
+		this.status = Status.POLLING;
+		this.nextRunAt = Objects.requireNonNull(nextRunAt, "nextRunAt");
+		this.pollCount = 0;
+		this.notFoundCount = 0;
+	}
+
+	public void scheduleRetrySubmit(Instant nextRunAt) {
+		this.pollCount++;
+		this.nextRunAt = Objects.requireNonNull(nextRunAt, "nextRunAt");
+	}
+
+	public void scheduleNextPoll(Instant nextRunAt) {
+		this.pollCount++;
+		this.notFoundCount = 0;
+		this.nextRunAt = Objects.requireNonNull(nextRunAt, "nextRunAt");
+	}
+
+	public void recordNotFound(Instant nextRunAt) {
+		this.notFoundCount++;
+		this.nextRunAt = Objects.requireNonNull(nextRunAt, "nextRunAt");
+	}
+
+	public void markSucceeded() {
+		this.status = Status.SUCCEEDED;
+		this.nextRunAt = null;
+		this.failure = null;
+	}
+
+	public void markFailed(FailureDetails failure) {
+		this.status = Status.FAILED;
+		this.nextRunAt = null;
+		this.failure = Objects.requireNonNull(failure, "failure");
+	}
+
+	public boolean isTerminal() {
+		return this.status == Status.SUCCEEDED || this.status == Status.FAILED;
 	}
 
 	public Long getId() {
@@ -166,6 +250,14 @@ public class AnalysisAttempt {
 
 	public Instant getCreatedAt() {
 		return createdAt;
+	}
+
+	public int getPollCount() {
+		return pollCount;
+	}
+
+	public int getNotFoundCount() {
+		return notFoundCount;
 	}
 
 	public enum Status {
