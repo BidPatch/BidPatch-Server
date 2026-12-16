@@ -7,5 +7,7 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 
 public record CreateNoticeImportRequest(
-		@NotEmpty @Size(max = 100) List<@NotNull @Valid NoticeImportCandidateRequest> candidates
-) {}
+		@NotEmpty @Size(max = MAX_CANDIDATES) List<@NotNull @Valid NoticeImportCandidateRequest> candidates
+) {
+	public static final int MAX_CANDIDATES = 100;
+}

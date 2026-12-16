@@ -3,6 +3,7 @@ package com.bidpatch.server.tracking.imports.service;
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
+import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportRequest;
 import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportResponse;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportCandidateRequest;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportItemResponse;
@@ -31,6 +32,10 @@ public class NoticeImportService {
 
 	public static final String IDEMPOTENCY_KEY_PATTERN = "[\\x21-\\x7E]{1,255}";
 	private static final Pattern IDEMPOTENCY_KEY_REGEX = Pattern.compile(IDEMPOTENCY_KEY_PATTERN);
+	private static final Pattern NOTICE_NUMBER_REGEX =
+			Pattern.compile(NoticeImportCandidateRequest.NOTICE_NUMBER_PATTERN);
+	private static final Pattern OFFICIAL_REVISION_REGEX =
+			Pattern.compile(NoticeImportCandidateRequest.OFFICIAL_REVISION_PATTERN);
 	private final NoticeImportRepository noticeImportRepository;
 	private final NoticeImportItemRepository noticeImportItemRepository;
 	private final UserRepository userRepository;
@@ -45,8 +50,7 @@ public class NoticeImportService {
 		if (idempotencyKey == null || !IDEMPOTENCY_KEY_REGEX.matcher(idempotencyKey).matches()) {
 			throw NoticeImportException.invalidRequest();
 		}
-		List<NoticeImportCandidateRequest> normalized = candidates.stream()
-				.map(NoticeImportCandidateRequest::normalized).toList();
+		List<NoticeImportCandidateRequest> normalized = normalizeCandidates(candidates);
 		String fingerprint = requestFingerprint(normalized);
 
 		// Holding the account row serializes creation for a given user before the unique index is reached.
@@ -87,6 +91,28 @@ public class NoticeImportService {
 				: noticeImportItemRepository.findByNoticeImport_IdOrderByPositionAsc(importId).stream()
 						.map(NoticeImportItemResponse::from).toList();
 		return NoticeImportResultResponse.from(job, items);
+	}
+
+	private static List<NoticeImportCandidateRequest> normalizeCandidates(
+			List<NoticeImportCandidateRequest> candidates
+	) {
+		if (candidates == null || candidates.isEmpty()
+				|| candidates.size() > CreateNoticeImportRequest.MAX_CANDIDATES) {
+			throw NoticeImportException.invalidRequest();
+		}
+		List<NoticeImportCandidateRequest> normalized = new ArrayList<>(candidates.size());
+		for (NoticeImportCandidateRequest candidate : candidates) {
+			if (candidate == null || candidate.noticeNumber() == null
+					|| !NOTICE_NUMBER_REGEX.matcher(candidate.noticeNumber()).matches()) {
+				throw NoticeImportException.invalidRequest();
+			}
+			String revision = candidate.officialRevision();
+			if (revision != null && !OFFICIAL_REVISION_REGEX.matcher(revision).matches()) {
+				throw NoticeImportException.invalidRequest();
+			}
+			normalized.add(candidate.normalized());
+		}
+		return normalized;
 	}
 
 	private static String requestFingerprint(List<NoticeImportCandidateRequest> candidates) {

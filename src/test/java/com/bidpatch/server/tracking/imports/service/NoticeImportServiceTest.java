@@ -18,12 +18,14 @@ import com.bidpatch.server.tracking.imports.repository.NoticeImportRepository;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.repository.UserRepository;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -58,12 +60,39 @@ class NoticeImportServiceTest {
 		verify(imports).save(any(NoticeImport.class));
 	}
 
+	private static List<String> invalidIdempotencyKeys() {
+		return Arrays.asList(null, "", "key with space", "key\n", "키", "a".repeat(256));
+	}
+
 	@ParameterizedTest
-	@NullAndEmptySource
-	@ValueSource(strings = {"key with space", "key\n", "키"})
+	@MethodSource("invalidIdempotencyKeys")
 	void rejectsInvalidIdempotencyKeysBeforeAccessingStorage(String key) {
 		assertThatThrownBy(() -> service.createNoticeImport(2L, key,
 				List.of(new NoticeImportCandidateRequest("R1", null))))
+				.isInstanceOf(NoticeImportException.class)
+				.extracting("code").isEqualTo("INVALID_REQUEST");
+		verifyNoInteractions(imports, items, userRepository, client);
+	}
+
+	private static Stream<List<NoticeImportCandidateRequest>> invalidCandidates() {
+		return Stream.of(
+				null,
+				List.of(),
+				Collections.singletonList(null),
+				List.of(new NoticeImportCandidateRequest(null, null)),
+				List.of(new NoticeImportCandidateRequest("", null)),
+				List.of(new NoticeImportCandidateRequest("invalid number", null)),
+				List.of(new NoticeImportCandidateRequest("a".repeat(65), null)),
+				List.of(new NoticeImportCandidateRequest("R1", "")),
+				List.of(new NoticeImportCandidateRequest("R1", "1234")),
+				List.of(new NoticeImportCandidateRequest("R1", "A")),
+				Collections.nCopies(101, new NoticeImportCandidateRequest("R1", null)));
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidCandidates")
+	void rejectsInvalidCandidatesBeforeAccessingStorage(List<NoticeImportCandidateRequest> candidates) {
+		assertThatThrownBy(() -> service.createNoticeImport(2L, "request-key", candidates))
 				.isInstanceOf(NoticeImportException.class)
 				.extracting("code").isEqualTo("INVALID_REQUEST");
 		verifyNoInteractions(imports, items, userRepository, client);
