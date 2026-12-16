@@ -2,6 +2,7 @@ package com.bidpatch.server.notice.g2b;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -67,10 +68,7 @@ public class NoticeOriginalCollector {
 	public CollectedOriginals collect(G2bNoticeSnapshot snapshot) {
 		JsonNode metadata = readMetadata(snapshot.sourceMetadataJson());
 		List<Reference> listed = listedAttachments(metadata);
-		Reference body = listed.stream()
-				.filter(reference -> bodyPriority(reference.fileName()) < Integer.MAX_VALUE)
-				.sorted(Comparator.comparingInt(reference -> bodyPriority(reference.fileName())))
-				.findFirst().orElseGet(() -> directBody(snapshot.sourceUrl(), listed));
+		Reference body = selectBody(metadata, snapshot.sourceUrl(), listed);
 		StoredDocument original = download(body, MAX_FILE_BYTES, true);
 		long budget = MAX_NOTICE_BYTES - original.size();
 		List<CollectedAttachment> attachments = new ArrayList<>();
@@ -80,7 +78,7 @@ public class NoticeOriginalCollector {
 				stored = download(reference, (int) Math.min(MAX_FILE_BYTES, budget), false);
 				budget -= stored.size();
 			}
-			attachments.add(new CollectedAttachment(reference.fileName(), reference.source().toASCIIString(),
+			attachments.add(new CollectedAttachment(stored.resolvedFileName(), reference.source().toASCIIString(),
 					stored.ref(), stored.sha256()));
 		}
 		return new CollectedOriginals(original.ref(),
@@ -110,10 +108,31 @@ public class NoticeOriginalCollector {
 				continue;
 			}
 			URI source = sourceUri(url);
-			String name = fileName(metadata.path("ntceSpecDocFileNm" + index).asString(""), "첨부파일-" + index);
-			references.putIfAbsent(source, new Reference(name, source));
+			String rawName = metadata.path("ntceSpecFileNm" + index).asString("").strip();
+			if (rawName.isEmpty()) {
+				rawName = metadata.path("ntceSpecDocFileNm" + index).asString("").strip();
+			}
+			String fallback = "첨부파일-" + index;
+			String name = fileName(rawName, fallback);
+			boolean fallbackName = rawName.isEmpty() || name.equals(fallback);
+			references.putIfAbsent(source, new Reference(name, fallbackName, source));
 		}
 		return List.copyOf(references.values());
+	}
+
+	private static Reference selectBody(JsonNode metadata, String sourceUrl, List<Reference> listed) {
+		Reference named = listed.stream()
+				.filter(reference -> bodyPriority(reference.fileName()) < Integer.MAX_VALUE)
+				.sorted(Comparator.comparingInt(reference -> bodyPriority(reference.fileName())))
+				.findFirst().orElse(null);
+		if (named != null) {
+			return named;
+		}
+		String standardUrl = metadata.path("stdNtceDocUrl").asString("").strip();
+		if (!standardUrl.isEmpty()) {
+			return directBody(standardUrl, listed);
+		}
+		return directBody(sourceUrl, listed);
 	}
 
 	private static Reference directBody(String url, List<Reference> listed) {
@@ -122,7 +141,7 @@ public class NoticeOriginalCollector {
 		}
 		URI source = sourceUri(url);
 		return listed.stream().filter(reference -> reference.source().equals(source)).findFirst()
-				.orElseGet(() -> new Reference(fileName(source.getPath(), "공고문"), source));
+				.orElseGet(() -> new Reference(fileName(source.getPath(), "공고문"), true, source));
 	}
 
 	private static URI sourceUri(String url) {
@@ -169,16 +188,19 @@ public class NoticeOriginalCollector {
 		if (bytes.length > allowedBytes) {
 			throw tooLarge();
 		}
-		String extension = extensionFor(bytes, reference.fileName(), response.contentType());
+		String headerName = dispositionFileName(response.contentDisposition());
+		String resolvedName = reference.fallbackName() && headerName != null ? headerName : reference.fileName();
+		String extensionName = resolvedName.lastIndexOf('.') == -1 && headerName != null ? headerName : resolvedName;
+		String extension = extensionFor(bytes, extensionName, response.contentType());
 		if (extension == null || body && !NOTICE_FORMATS.contains(extension)) {
 			throw failure(body ? "NOTICE_ORIGINAL_NOT_PROVIDED" : "NOTICE_ATTACHMENT_INVALID",
 					body ? "공고 링크에서 검증 가능한 공고문 원본을 찾지 못했습니다."
 							: "공고 첨부 링크의 응답을 원본 파일로 확인할 수 없습니다.", false);
 		}
-		return save(bytes, extension);
+		return save(bytes, extension, resolvedName);
 	}
 
-	private StoredDocument save(byte[] bytes, String extension) {
+	private StoredDocument save(byte[] bytes, String extension, String resolvedName) {
 		String hash = sha256(bytes);
 		String ref = ORIGINAL_DIRECTORY + "/" + hash + "." + extension;
 		Path target = root.resolve(ref);
@@ -196,9 +218,53 @@ public class NoticeOriginalCollector {
 			} finally {
 				Files.deleteIfExists(temporary);
 			}
-			return new StoredDocument(ref, hash, bytes.length);
+			return new StoredDocument(ref, hash, bytes.length, resolvedName);
 		} catch (IOException exception) {
 			throw failure("NOTICE_ORIGINAL_STORAGE_FAILED", "공고 원본을 공유 저장소에 보관하지 못했습니다.", true);
+		}
+	}
+
+	private static String dispositionFileName(String header) {
+		if (header == null || header.isBlank()) {
+			return null;
+		}
+		String extended = null;
+		String plain = null;
+		for (String part : header.split(";")) {
+			String trimmed = part.strip();
+			int separator = trimmed.indexOf('=');
+			if (separator <= 0) {
+				continue;
+			}
+			String key = trimmed.substring(0, separator).strip().toLowerCase(Locale.ROOT);
+			String value = trimmed.substring(separator + 1).strip();
+			if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+				value = value.substring(1, value.length() - 1);
+			}
+			if ("filename*".equals(key)) {
+				int quote = value.indexOf("''");
+				String encoded = quote >= 0 ? value.substring(quote + 2) : value;
+				extended = decodeHeaderFileName(encoded);
+			} else if ("filename".equals(key)) {
+				plain = decodeHeaderFileName(value);
+			}
+		}
+		String selected = extended != null ? extended : plain;
+		if (selected == null) {
+			return null;
+		}
+		String sanitized = fileName(selected, "");
+		return sanitized.isEmpty() ? null : sanitized;
+	}
+
+	private static String decodeHeaderFileName(String value) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		try {
+			return URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
+		} catch (IllegalArgumentException exception) {
+			return value;
 		}
 	}
 
@@ -355,7 +421,7 @@ public class NoticeOriginalCollector {
 			try {
 				HttpResponse<byte[]> response = pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
 				return new Download(response.statusCode(), response.headers().firstValue("Content-Type").orElse(""),
-						response.body());
+						response.body(), response.headers().firstValue("Content-Disposition").orElse(""));
 			} catch (InterruptedException exception) {
 				pending.cancel(true);
 				Thread.currentThread().interrupt();
@@ -386,8 +452,8 @@ public class NoticeOriginalCollector {
 		return new NoticeCollectionException(code, message, retryable);
 	}
 
-	private record Reference(String fileName, URI source) {}
-	private record StoredDocument(String ref, String sha256, int size) {}
+	private record Reference(String fileName, boolean fallbackName, URI source) {}
+	private record StoredDocument(String ref, String sha256, int size, String resolvedFileName) {}
 
 	public record CollectedOriginals(String documentRef, String sourceMetadataHash, String snapshotHash,
 			List<CollectedAttachment> attachments) {}
@@ -398,7 +464,11 @@ public class NoticeOriginalCollector {
 		Download fetch(URI source, int maxBytes);
 	}
 
-	record Download(int status, String contentType, byte[] bytes) {}
+	record Download(int status, String contentType, byte[] bytes, String contentDisposition) {
+		Download(int status, String contentType, byte[] bytes) {
+			this(status, contentType, bytes, "");
+		}
+	}
 
 	private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
 		private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
