@@ -1,5 +1,6 @@
 package com.bidpatch.server.submission.document.service;
 
+import com.bidpatch.server.submission.document.dto.DownloadedDocument;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -157,7 +158,8 @@ public class DocumentStorage {
 			if (!file.startsWith(root) || !Files.isRegularFile(file)) {
 				throw DocumentException.notFound();
 			}
-			return new DownloadedDocument(fileName, new FileSystemResource(file));
+			long sizeBytes = Files.size(file);
+			return new DownloadedDocument(fileName, sizeBytes, new FileSystemResource(file));
 		} catch (IOException | InvalidPathException exception) {
 			throw DocumentException.notFound();
 		}

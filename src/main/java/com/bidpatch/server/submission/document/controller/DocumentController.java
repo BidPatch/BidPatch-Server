@@ -1,9 +1,9 @@
 package com.bidpatch.server.submission.document.controller;
 
 import com.bidpatch.server.submission.document.dto.DocumentPageResponse;
+import com.bidpatch.server.submission.document.dto.DownloadedDocument;
 import com.bidpatch.server.submission.document.dto.UploadDocumentResponse;
 import com.bidpatch.server.submission.document.service.DocumentService;
-import com.bidpatch.server.submission.document.service.DownloadedDocument;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.User;
 import java.nio.charset.StandardCharsets;
@@ -87,6 +87,7 @@ class DocumentController {
 		return ResponseEntity.ok()
 				.cacheControl(CacheControl.noStore())
 				.contentType(MediaType.APPLICATION_OCTET_STREAM)
+				.contentLength(document.sizeBytes())
 				.header(HttpHeaders.CONTENT_DISPOSITION, disposition)
 				.header("X-Content-Type-Options", "nosniff")
 				.body(document.resource());

@@ -3,6 +3,7 @@ package com.bidpatch.server.submission.document.service;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.dto.DocumentPageResponse;
 import com.bidpatch.server.submission.document.dto.DocumentResponse;
+import com.bidpatch.server.submission.document.dto.DownloadedDocument;
 import com.bidpatch.server.submission.document.dto.UploadDocumentResponse;
 import com.bidpatch.server.submission.document.repository.DocumentRepository;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
@@ -58,6 +59,15 @@ public class DocumentService {
 		// Reject unauthorized or inactive tracked notices before staging a large file to disk.
 		if (trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNull(trackedNoticeId, userId).isEmpty()) {
 			throw DocumentException.notFound();
+		}
+		// Pre-check replacement target only for new Idempotency-Keys so retries of already-completed replacements still replay.
+		if (replacesDocumentId != null
+				&& documentRepository.findByTrackedNoticeIdAndIdempotencyKey(trackedNoticeId, idempotencyKey).isEmpty()) {
+			Document target = documentRepository.findByIdAndTrackedNoticeId(replacesDocumentId, trackedNoticeId)
+					.orElseThrow(DocumentException::notFound);
+			if (target.isDeleted() || documentRepository.existsByReplacesDocument_Id(target.getId())) {
+				throw DocumentException.documentNotCurrent();
+			}
 		}
 
 		// Stream and validate PDF outside any DB transaction to avoid holding a DB connection during file I/O.

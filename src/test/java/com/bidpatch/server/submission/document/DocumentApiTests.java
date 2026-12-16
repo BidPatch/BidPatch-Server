@@ -215,6 +215,11 @@ class DocumentApiTests {
 			assertThat(doc3.path("replacesDocumentId").stringValue()).isEqualTo(doc1Id);
 			assertThat(doc3.path("isCurrent").booleanValue()).isTrue();
 
+			// Idempotent retry of an already-completed replacement still replays doc3 instead of 409.
+			HttpResponse<String> replayed3 = upload(basePath, ownerToken, "key-doc3", "실적증명서_보완.pdf", pdf3, doc1Id);
+			assertThat(replayed3.statusCode()).isEqualTo(201);
+			assertThat(json.readTree(replayed3.body()).path("document").path("id").stringValue()).isEqualTo(doc3Id);
+
 			// Replacing already-superseded doc1 returns 409 DOCUMENT_NOT_CURRENT.
 			HttpResponse<String> duplicateReplace = upload(basePath, ownerToken, "key-dup-replace",
 					"재보완.pdf", pdfBytes(100, "dup"), doc1Id);
@@ -259,6 +264,7 @@ class DocumentApiTests {
 			assertThat(downloaded.statusCode()).isEqualTo(200);
 			assertThat(downloaded.headers().firstValue("Cache-Control")).hasValue("no-store");
 			assertThat(downloaded.headers().firstValue("Content-Type")).hasValue("application/octet-stream");
+			assertThat(downloaded.headers().firstValue("Content-Length")).hasValue(String.valueOf(pdf3.length));
 			assertThat(downloaded.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
 			assertThat(downloaded.headers().firstValue("Content-Disposition").orElse(""))
 					.contains("attachment")

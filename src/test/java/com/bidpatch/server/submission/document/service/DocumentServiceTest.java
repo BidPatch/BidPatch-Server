@@ -123,6 +123,8 @@ class DocumentServiceTest {
 				HttpStatus.CONFLICT, "DOCUMENT_NOT_CURRENT");
 		assertError(() -> documentService.uploadDocument(1L, 10L, "key-sup", 61L, pdfFile("b.pdf", 40)),
 				HttpStatus.CONFLICT, "DOCUMENT_NOT_CURRENT");
+		// Invalid replacement targets are rejected before staging any file to disk.
+		assertThat(Files.exists(storageRoot.resolve("user-documents/10"))).isFalse();
 
 		when(documentRepository.sumCurrentSizeBytes(10L)).thenReturn(0L);
 		when(documentRepository.saveAndFlush(any(Document.class))).thenThrow(new IllegalStateException("db failure"));

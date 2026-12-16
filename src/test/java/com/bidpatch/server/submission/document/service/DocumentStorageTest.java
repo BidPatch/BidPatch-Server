@@ -3,6 +3,8 @@ package com.bidpatch.server.submission.document.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.bidpatch.server.submission.document.dto.DownloadedDocument;
+
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -46,6 +48,7 @@ class DocumentStorageTest {
 
 		DownloadedDocument loaded = storage.loadResource(committed.storageKey(), staged.fileName());
 		assertThat(loaded.fileName()).isEqualTo(staged.fileName());
+		assertThat(loaded.sizeBytes()).isEqualTo(pdfBytes.length);
 		assertThat(loaded.resource().getContentAsByteArray()).isEqualTo(pdfBytes);
 	}
 
