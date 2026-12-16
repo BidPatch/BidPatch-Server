@@ -10,6 +10,8 @@ public interface NoticeVersionRepository extends JpaRepository<NoticeVersion, Lo
 
 	Optional<NoticeVersion> findFirstByNotice_IdOrderByVersionNumberDesc(Long noticeId);
 
+	Optional<NoticeVersion> findByIdAndNotice_Id(Long id, Long noticeId);
+
 	List<NoticeVersion> findByNotice_IdOrderByVersionNumberDesc(Long noticeId, Pageable pageable);
 
 	List<NoticeVersion> findByNotice_IdAndVersionNumberLessThanOrderByVersionNumberDesc(

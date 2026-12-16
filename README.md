@@ -68,3 +68,14 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 가져오기 결과의 `observedRevision`은 확장이 선택한 차수, `confirmedRevision`은 OpenAPI에서 확인한 차수, `collectedRevision`은 실제 원본과 함께 저장된 차수입니다. 기존 응답의 `officialRevision`은 `collectedRevision`과 같습니다. 수집 가능한 공고문을 확인할 수 없거나 원본 저장이 실패한 경우에는 이전에 저장된 버전과 실패 상태를 제공합니다.
 
 실사용 확장은 [Client의 확장 설치 안내](https://github.com/BidPatch/BidPatch-Client/pull/9)에 따라 `dist`를 로드하고 이 Spring을 바라보게 빌드합니다. 현재 진행 중인 공개 공고로 등록을 검증하고, 종료된 공고에서는 추적 목록이 추가되지 않는지 확인합니다.
+
+## AI Agent 체크리스트 분석 연동
+
+공고의 최초 버전(V1)이 저장되면 `checklists(QUEUED)`와 1차 `analysis_attempts(QUEUED)`가 함께 생성됩니다. 아래 환경 변수가 모두 설정된 경우 `AnalysisAttemptWorker`가 FastAPI `/internal/v1/analyses`에 `INITIAL_CHECKLIST`를 비동기로 접수하고 결과를 폴링·검증해 `checklists`·`checklist_items`에 반영합니다.
+
+| 환경 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `BIDPATCH_AGENT_BASE_URL` | 빈 값 | FastAPI AI Agent 기본 주소 (예: `http://127.0.0.1:8000`) |
+| `BIDPATCH_AGENT_SERVICE_TOKEN` | 빈 값 | FastAPI와 공유하는 내부 API Bearer 서비스 토큰 |
+
+두 환경 변수가 비어 있으면 분석 워커는 외부 호출을 수행하지 않습니다. 생성 상태와 완료된 요건은 `GET /api/v1/tracked-notices/{trackedNoticeId}/checklist`로 조회합니다. AI Agent 쪽 DB 입력 설정은 [Agent 읽기 뷰 설정](docs/agent-read-views.md)을 따릅니다.

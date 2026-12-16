@@ -1,5 +1,6 @@
 package com.bidpatch.server.shared.exception;
 
+import com.bidpatch.server.notice.checklist.service.ChecklistException;
 import com.bidpatch.server.submission.document.service.DocumentException;
 import com.bidpatch.server.tracking.imports.service.NoticeImportException;
 import com.bidpatch.server.tracking.service.TrackedNoticeException;
@@ -41,6 +42,11 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(DocumentException.class)
 	public ResponseEntity<ProblemDetail> handleDocumentException(DocumentException exception) {
+		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
+	}
+
+	@ExceptionHandler(ChecklistException.class)
+	public ResponseEntity<ProblemDetail> handleChecklistException(ChecklistException exception) {
 		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
 	}
 
