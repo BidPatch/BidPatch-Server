@@ -1,5 +1,6 @@
 package com.bidpatch.server.tracking.imports.service;
 
+import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.g2b.G2bNoticeSnapshot;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
@@ -30,6 +31,7 @@ class NoticeImportCollectionService {
 	private final NoticeRepository noticeRepository;
 	private final NoticeVersionRepository noticeVersionRepository;
 	private final NoticeAttachmentRepository noticeAttachmentRepository;
+	private final ChecklistAnalysisService checklistAnalysisService;
 
 	void failPendingCollection(NoticeImport job, NoticeImportItem item, FailureDetails failure) {
 		// A reclaimed job may have started collection before the latest lookup failed.
@@ -96,6 +98,9 @@ class NoticeImportCollectionService {
 		noticeAttachmentRepository.saveAll(originals.attachments().stream()
 				.map(file -> new NoticeAttachment(version, file.fileName(), file.sourceUrl(), file.storageKey(), file.contentSha256()))
 				.toList());
+		if (version.getVersionNumber() == 1) {
+			checklistAnalysisService.enqueueInitialChecklist(version, now);
+		}
 		return version;
 	}
 

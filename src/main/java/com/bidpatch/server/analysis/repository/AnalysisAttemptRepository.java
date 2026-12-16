@@ -14,11 +14,12 @@ import org.springframework.data.repository.query.Param;
 public interface AnalysisAttemptRepository extends JpaRepository<AnalysisAttempt, Long> {
 
 	@Query("select attempt.id from AnalysisAttempt attempt"
-			+ " where attempt.status in :statuses"
+			+ " where attempt.checklistId is not null"
+			+ " and attempt.status in :statuses"
 			+ " and attempt.nextRunAt is not null"
 			+ " and attempt.nextRunAt <= :now"
 			+ " order by attempt.nextRunAt asc, attempt.id asc")
-	List<Long> findDueIds(
+	List<Long> findDueChecklistIds(
 			@Param("statuses") List<AnalysisAttempt.Status> statuses,
 			@Param("now") Instant now,
 			Pageable pageable

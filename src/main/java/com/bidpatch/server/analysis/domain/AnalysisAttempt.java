@@ -172,7 +172,7 @@ public class AnalysisAttempt {
 		this.notFoundCount = 0;
 	}
 
-	public void scheduleRetrySubmit(Instant nextRunAt) {
+	public void scheduleBackoff(Instant nextRunAt) {
 		this.pollCount++;
 		this.nextRunAt = Objects.requireNonNull(nextRunAt, "nextRunAt");
 	}
