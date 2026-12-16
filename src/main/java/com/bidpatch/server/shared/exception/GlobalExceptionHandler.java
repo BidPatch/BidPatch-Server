@@ -1,5 +1,6 @@
 package com.bidpatch.server.shared.exception;
 
+import com.bidpatch.server.submission.document.service.DocumentException;
 import com.bidpatch.server.tracking.imports.service.NoticeImportException;
 import com.bidpatch.server.tracking.service.TrackedNoticeException;
 import com.bidpatch.server.user.service.UserException;
@@ -12,9 +13,13 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -34,12 +39,29 @@ public class GlobalExceptionHandler {
 		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
 	}
 
+	@ExceptionHandler(DocumentException.class)
+	public ResponseEntity<ProblemDetail> handleDocumentException(DocumentException exception) {
+		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
+	}
+
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ResponseEntity<ProblemDetail> handleMaxUploadSizeExceeded() {
+		return problem(HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE",
+				"파일 용량은 최대 300MB까지 업로드할 수 있습니다.", null);
+	}
+
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	public ResponseEntity<ProblemDetail> handleUnreadableRequest() {
 		return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "입력한 내용을 확인해 주세요.", null);
 	}
 
-	@ExceptionHandler({MethodArgumentNotValidException.class, HandlerMethodValidationException.class})
+	@ExceptionHandler({
+			MethodArgumentNotValidException.class,
+			HandlerMethodValidationException.class,
+			MissingRequestHeaderException.class,
+			MissingServletRequestPartException.class,
+			MethodArgumentTypeMismatchException.class
+	})
 	public ResponseEntity<ProblemDetail> handleValidationException() {
 		return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "입력한 내용을 확인해 주세요.", null);
 	}
