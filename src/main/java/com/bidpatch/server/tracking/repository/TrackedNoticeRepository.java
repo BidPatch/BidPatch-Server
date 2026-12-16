@@ -26,6 +26,13 @@ public interface TrackedNoticeRepository extends JpaRepository<TrackedNotice, Lo
 			@Param("userId") Long userId
 	);
 
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select t from TrackedNotice t where t.id = :id and t.userId = :userId and t.untrackedAt is null")
+	Optional<TrackedNotice> findByIdAndUserIdAndUntrackedAtIsNullForUpdate(
+			@Param("id") Long id,
+			@Param("userId") Long userId
+	);
+
 	@Query("""
 			select new com.bidpatch.server.tracking.repository.OwnedTrackedNotice(t, n)
 			from TrackedNotice t, Notice n

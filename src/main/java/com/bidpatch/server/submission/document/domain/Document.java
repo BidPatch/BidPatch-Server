@@ -135,4 +135,15 @@ public class Document {
 	public Instant getDeletedAt() {
 		return deletedAt;
 	}
+
+	public boolean isDeleted() {
+		return deletedAt != null;
+	}
+
+	public void softDelete(Instant deletedAt) {
+		Objects.requireNonNull(deletedAt, "deletedAt");
+		if (this.deletedAt == null) {
+			this.deletedAt = deletedAt;
+		}
+	}
 }
