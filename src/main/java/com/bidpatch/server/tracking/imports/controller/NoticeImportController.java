@@ -3,16 +3,16 @@ package com.bidpatch.server.tracking.imports.controller;
 import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportRequest;
 import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportResponse;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportResultResponse;
-import com.bidpatch.server.tracking.imports.service.NoticeImportException;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.User;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
-import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,13 +32,10 @@ class NoticeImportController {
 	@PostMapping
 	ResponseEntity<CreateNoticeImportResponse> createNoticeImport(
 			@User UserSummary user,
-			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-			@Valid @RequestBody CreateNoticeImportRequest request,
-			BindingResult validation
+			@RequestHeader(value = "Idempotency-Key", required = false)
+			@NotNull @Pattern(regexp = NoticeImportService.IDEMPOTENCY_KEY_PATTERN) String idempotencyKey,
+			@Valid @RequestBody CreateNoticeImportRequest request
 	) {
-		if (validation.hasErrors()) {
-			throw NoticeImportException.invalidRequest();
-		}
 		CreateNoticeImportResponse response = noticeImportService.createNoticeImport(
 				user.userId(), idempotencyKey, request.candidates());
 		URI location = URI.create(PATH + "/" + response.importId());

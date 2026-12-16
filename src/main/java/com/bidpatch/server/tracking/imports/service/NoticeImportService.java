@@ -19,6 +19,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class NoticeImportService {
 
+	public static final String IDEMPOTENCY_KEY_PATTERN = "[\\x21-\\x7E]{1,255}";
+	private static final Pattern IDEMPOTENCY_KEY_REGEX = Pattern.compile(IDEMPOTENCY_KEY_PATTERN);
 	private final NoticeImportRepository noticeImportRepository;
 	private final NoticeImportItemRepository noticeImportItemRepository;
 	private final UserRepository userRepository;
@@ -39,8 +42,7 @@ public class NoticeImportService {
 			String idempotencyKey,
 			List<NoticeImportCandidateRequest> candidates
 	) {
-		if (idempotencyKey == null || idempotencyKey.isEmpty() || idempotencyKey.length() > 255
-				|| idempotencyKey.chars().anyMatch(value -> value < 33 || value > 126)) {
+		if (idempotencyKey == null || !IDEMPOTENCY_KEY_REGEX.matcher(idempotencyKey).matches()) {
 			throw NoticeImportException.invalidRequest();
 		}
 		List<NoticeImportCandidateRequest> normalized = candidates.stream()

@@ -26,6 +26,7 @@ import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
 import com.bidpatch.server.user.web.UserArgumentResolver;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class NoticeImportControllerTest {
@@ -66,17 +68,41 @@ class NoticeImportControllerTest {
 		verifyNoInteractions(service);
 	}
 
+	private static List<String> invalidIdempotencyKeys() {
+		return Arrays.asList(null, "", "key with space", "key\n", "키", "a".repeat(256));
+	}
+
+	@ParameterizedTest(name = "invalid idempotency key {index}")
+	@MethodSource("invalidIdempotencyKeys")
+	void rejectsInvalidIdempotencyKeysBeforeCallingTheService(String key) throws Exception {
+		NoticeImportService service = mock(NoticeImportService.class);
+		MockHttpServletRequestBuilder request = post(NoticeImportController.PATH)
+				.principal(authenticatedAs(17L))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"candidates\":[{\"noticeNumber\":\"R26BK01503660\",\"officialRevision\":\"001\"}]}");
+		if (key != null) {
+			request.header("Idempotency-Key", key);
+		}
+		mvc(service).perform(request)
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+				.andExpect(jsonPath("$.requestId").isNotEmpty());
+		verifyNoInteractions(service);
+	}
+
 	@Test
 	void enforcesListAndNumberLimitsWhileAllowingOmittedRevision() throws Exception {
 		String number = "a-".repeat(32);
+		String maxKey = "k".repeat(255);
 		String entry = "{\"noticeNumber\":\"" + number + "\"}";
 		NoticeImportService service = mock(NoticeImportService.class);
-		when(service.createNoticeImport(17L, "key",
+		when(service.createNoticeImport(17L, maxKey,
 				Collections.nCopies(100, new NoticeImportCandidateRequest(number, null))))
 				.thenReturn(CreateNoticeImportResponse.from(42L, NoticeImport.Status.QUEUED));
 		mvc(service).perform(post(NoticeImportController.PATH)
 				.principal(authenticatedAs(17L))
-				.header("Idempotency-Key", "key")
+				.header("Idempotency-Key", maxKey)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"candidates\":[" + String.join(",", Collections.nCopies(100, entry)) + "]}"))
 				.andExpect(status().isAccepted())
