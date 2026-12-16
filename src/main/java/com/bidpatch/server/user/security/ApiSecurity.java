@@ -1,7 +1,7 @@
 package com.bidpatch.server.user.security;
 
 import com.bidpatch.server.user.repository.RedisTokenRepository;
-import org.springframework.beans.factory.annotation.Value;
+import com.bidpatch.server.user.web.AuthCookieSupport;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessException;
@@ -16,23 +16,19 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.Stream;
 
 @Configuration
 class ApiSecurity {
 	@Bean
 	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, JwtTokens jwtTokens,
-			RedisTokenRepository redisTokenRepository,
-			@Value("${BIDPATCH_API_ORIGINS:}") String apiOrigins,
-			@Value("${BIDPATCH_WEB_ORIGIN:}") String webOrigin) throws Exception {
+			RedisTokenRepository redisTokenRepository, AuthCookieSupport authCookieSupport) throws Exception {
 		CorsConfiguration cors = new CorsConfiguration();
-		cors.setAllowedOrigins(Stream.concat(Stream.of(webOrigin), Arrays.stream(apiOrigins.split(",")))
-				.map(String::strip).filter(origin -> !origin.isEmpty() && !origin.equals("*")).distinct().toList());
+		cors.setAllowedOrigins(authCookieSupport.allowedOrigins());
 		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", AuthCookieSupport.CLIENT_HEADER));
+		cors.setAllowCredentials(true);
 		UrlBasedCorsConfigurationSource corsSource = new UrlBasedCorsConfigurationSource();
 		corsSource.registerCorsConfiguration("/api/v1/**", cors);
 

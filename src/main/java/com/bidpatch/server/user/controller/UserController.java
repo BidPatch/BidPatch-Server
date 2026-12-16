@@ -10,10 +10,14 @@ import com.bidpatch.server.user.dto.SignupResponse;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
+import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
+import com.bidpatch.server.user.web.AuthCookieSupport;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,12 +27,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Optional;
+
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/v1")
 class UserController {
 
 	private final UserService userService;
+	private final AuthCookieSupport authCookieSupport;
 
 	@PostMapping("/auth/signup")
 	@ResponseStatus(HttpStatus.CREATED)
@@ -37,19 +44,64 @@ class UserController {
 	}
 
 	@PostMapping("/auth/login")
-	ResponseEntity<LoginResponse> login(@RequestBody LoginRequest request) {
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(userService.login(request));
+	ResponseEntity<LoginResponse> login(@RequestBody LoginRequest request, HttpServletRequest servletRequest) {
+		boolean webClient = authCookieSupport.isWebClient(servletRequest);
+		if (webClient) {
+			authCookieSupport.requireAllowedWebOrigin(servletRequest);
+		}
+		LoginResponse tokens = userService.login(request);
+		ResponseEntity.BodyBuilder response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+		if (webClient) {
+			response.header(HttpHeaders.SET_COOKIE, authCookieSupport.issueRefreshCookie(tokens.refreshToken()));
+			return response.body(tokens.withoutRefreshToken());
+		}
+		return response.body(tokens);
 	}
 
 	@PostMapping("/auth/refresh")
-	ResponseEntity<RefreshTokenResponse> refresh(@RequestBody RefreshTokenRequest request) {
+	ResponseEntity<RefreshTokenResponse> refresh(@RequestBody(required = false) RefreshTokenRequest request,
+			HttpServletRequest servletRequest, HttpServletResponse servletResponse) {
+		boolean webClient = authCookieSupport.isWebClient(servletRequest);
+		if (webClient) {
+			authCookieSupport.requireAllowedWebOrigin(servletRequest);
+			Optional<String> cookieToken = authCookieSupport.extractRefreshCookie(servletRequest);
+			if (cookieToken.isEmpty()) {
+				throw UserException.authRequired();
+			}
+			String refreshToken = cookieToken.get();
+			if (refreshToken.isBlank()) {
+				servletResponse.addHeader(HttpHeaders.SET_COOKIE, authCookieSupport.clearRefreshCookie());
+				throw UserException.authRequired();
+			}
+			try {
+				return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+						.body(userService.refresh(new RefreshTokenRequest(refreshToken)));
+			} catch (UserException ex) {
+				if (ex.getStatus() == HttpStatus.UNAUTHORIZED) {
+					servletResponse.addHeader(HttpHeaders.SET_COOKIE, authCookieSupport.clearRefreshCookie());
+				}
+				throw ex;
+			}
+		}
+		if (request == null) {
+			throw UserException.invalidRequest();
+		}
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(userService.refresh(request));
 	}
 
 	@PostMapping("/auth/logout")
-	@ResponseStatus(HttpStatus.NO_CONTENT)
-	void logout(@User AuthenticatedUser user) {
+	ResponseEntity<Void> logout(@User AuthenticatedUser user, HttpServletRequest servletRequest) {
+		boolean webClient = authCookieSupport.isWebClient(servletRequest);
+		if (webClient) {
+			authCookieSupport.requireAllowedWebOrigin(servletRequest);
+		}
 		userService.logout(user);
+		ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.NO_CONTENT)
+				.cacheControl(CacheControl.noStore());
+		if (webClient) {
+			response.header(HttpHeaders.SET_COOKIE, authCookieSupport.clearRefreshCookie());
+		}
+		return response.build();
 	}
 
 	@GetMapping("/users/me")

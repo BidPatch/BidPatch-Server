@@ -27,4 +27,8 @@ public final class UserException extends RuntimeException {
 	public static UserException authRequired() {
 		return new UserException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "로그인이 필요합니다.");
 	}
+
+	public static UserException forbidden(String detail) {
+		return new UserException(HttpStatus.FORBIDDEN, "FORBIDDEN", detail);
+	}
 }
