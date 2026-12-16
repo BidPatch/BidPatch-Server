@@ -49,7 +49,7 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 ./gradlew bootRun
 ```
 
-로그인은 액세스 JWT와 리프레시 JWT, 액세스 만료 시각을 JSON으로 반환합니다. 갱신은 본문의 `refreshToken`을 검증해 액세스 JWT만 다시 발급합니다. 로그아웃과 내 계정 조회는 액세스 JWT를 Bearer 헤더에 넣습니다. 로그아웃하면 해당 계정의 리프레시 토큰과 액세스 토큰이 모두 폐기됩니다.
+로그인은 기본적으로 액세스 JWT와 리프레시 JWT, 액세스 만료 시각을 JSON으로 반환하고, 갱신은 본문의 `refreshToken`을 검증해 액세스 JWT만 다시 발급합니다. 웹 클라이언트(`X-BidPatch-Client: web` 헤더와 허용 `Origin`)로 요청하면 로그인 시 `bidpatch_refresh` `HttpOnly` 쿠키(`SameSite=Lax`, `Path=/api/v1/auth`, `Secure`는 `BIDPATCH_AUTH_COOKIE_SECURE`로 제어·기본 `false`)를 발급하고 JSON 본문에서는 `refreshToken`을 생략합니다. 웹 갱신은 빈 본문과 쿠키로 새 액세스 JWT를 발급하며, 웹 로그아웃은 Bearer 인증으로 Redis 상태를 폐기하고 쿠키를 만료(`Max-Age=0`)합니다. 로그아웃과 내 계정 조회는 액세스 JWT를 Bearer 헤더에 넣으며, 로그아웃하면 해당 계정의 리프레시 토큰과 액세스 토큰이 모두 폐기됩니다.
 
 배포 시 `prod` 프로필과 환경별 `BIDPATCH_JWT_ISSUER`를 사용합니다. 개발·CI는 서명키 없이 기동할 수 있으며 이때 로그인과 갱신은 `503`을 반환합니다. Redis 인증으로 전환할 때 기존 로그인 사용자는 다시 로그인합니다.
 
