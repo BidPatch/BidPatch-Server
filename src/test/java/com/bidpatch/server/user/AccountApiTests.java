@@ -1,11 +1,15 @@
 package com.bidpatch.server.user;
 
+import com.bidpatch.server.user.domain.User;
+import com.bidpatch.server.user.repository.UserRepository;
+import com.bidpatch.server.user.web.AuthCookieSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
@@ -52,6 +56,12 @@ class AccountApiTests {
 
 	@Autowired
 	StringRedisTemplate redisTemplate;
+
+	@Autowired
+	UserRepository userRepository;
+
+	@Autowired
+	PasswordEncoder passwordEncoder;
 
 	@Test
 	void authenticatesRefreshesAndRevokesTokensByAccount() throws Exception {
@@ -155,6 +165,132 @@ class AccountApiTests {
 		}
 	}
 
+	@Test
+	void authenticatesRefreshesAndLogsOutWithWebRefreshCookie() throws Exception {
+		String email = UUID.randomUUID() + "@example.test";
+		String password = "Test-123";
+		String login = """
+				{"email":"%s","password":"%s"}
+				""".formatted(email, password);
+		User savedUser = userRepository.saveAndFlush(new User("웹테스트", email, passwordEncoder.encode(password)));
+		String redisKey = "bidpatch:auth:" + savedUser.getId();
+		try {
+			// Preflight allows X-BidPatch-Client header and credentials for allowed web origin.
+			HttpRequest preflightRequest = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/auth/refresh"))
+					.method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+					.header("Origin", ORIGIN)
+					.header("Access-Control-Request-Method", "POST")
+					.header("Access-Control-Request-Headers", AuthCookieSupport.CLIENT_HEADER)
+					.build();
+			HttpResponse<String> preflight = http.send(preflightRequest, HttpResponse.BodyHandlers.ofString());
+			assertThat(preflight.statusCode()).isEqualTo(200);
+			assertThat(preflight.headers().firstValue("Access-Control-Allow-Credentials")).hasValue("true");
+			assertThat(preflight.headers().firstValue("Access-Control-Allow-Headers").orElse(""))
+					.contains(AuthCookieSupport.CLIENT_HEADER);
+
+			// Web login rejects missing or disallowed origin, and rejects unknown client header values.
+			HttpResponse<String> missingOriginLogin = sendWeb("/auth/login", "POST", login, null, null, null);
+			assertThat(missingOriginLogin.statusCode()).isEqualTo(403);
+			assertThat(json.readTree(missingOriginLogin.body()).path("code").stringValue()).isEqualTo("FORBIDDEN");
+			assertThat(sendWeb("/auth/login", "POST", login, null, "https://evil.test", null).statusCode()).isEqualTo(403);
+			assertThat(send("/auth/login", "POST", login, null, ORIGIN, "mobile", null).statusCode()).isEqualTo(400);
+
+			// Web login sets HttpOnly SameSite=Lax cookie and omits refreshToken from JSON body.
+			HttpResponse<String> signedIn = sendWeb("/auth/login", "POST", login, null, ORIGIN, null);
+			assertThat(signedIn.statusCode()).isEqualTo(200);
+			assertThat(signedIn.headers().firstValue("Cache-Control")).hasValue("no-store");
+			String setCookie = signedIn.headers().firstValue("Set-Cookie").orElse("");
+			assertThat(setCookie)
+					.contains(AuthCookieSupport.REFRESH_COOKIE_NAME + "=")
+					.contains("HttpOnly")
+					.contains("SameSite=Lax")
+					.contains("Path=/api/v1/auth")
+					.contains("Max-Age=604800")
+					.doesNotContain("Secure");
+			String cookieHeader = extractCookiePair(setCookie);
+			JsonNode loginBody = json.readTree(signedIn.body());
+			String firstAccess = loginBody.path("accessToken").stringValue();
+			assertThat(firstAccess.split("\\.")).hasSize(3);
+			assertThat(loginBody.has("refreshToken")).isFalse();
+			assertThat(Instant.parse(loginBody.path("expiresAt").stringValue())).isAfter(Instant.now());
+			assertThat(me(firstAccess).statusCode()).isEqualTo(200);
+
+			// Cookie without X-BidPatch-Client: web header is ignored (JSON body required -> 400).
+			assertThat(send("/auth/refresh", "POST", null, null, ORIGIN, null, cookieHeader).statusCode()).isEqualTo(400);
+
+			// Web refresh requires allowed Origin.
+			assertThat(sendWeb("/auth/refresh", "POST", null, null, null, cookieHeader).statusCode()).isEqualTo(403);
+			assertThat(sendWeb("/auth/refresh", "POST", null, null, "https://evil.test", cookieHeader).statusCode())
+					.isEqualTo(403);
+
+			// Web refresh without cookie returns 401 without clearing header.
+			HttpResponse<String> noCookieRefresh = sendWeb("/auth/refresh", "POST", null, null, ORIGIN, null);
+			assertThat(noCookieRefresh.statusCode()).isEqualTo(401);
+			assertThat(json.readTree(noCookieRefresh.body()).path("code").stringValue()).isEqualTo("AUTH_REQUIRED");
+			assertThat(noCookieRefresh.headers().firstValue("Set-Cookie")).isEmpty();
+
+			// Web refresh with invalid or blank cookie returns 401 and clears dead cookie.
+			HttpResponse<String> brokenCookieRefresh = sendWeb("/auth/refresh", "POST", null, null, ORIGIN,
+					AuthCookieSupport.REFRESH_COOKIE_NAME + "=broken-token");
+			assertThat(brokenCookieRefresh.statusCode()).isEqualTo(401);
+			assertThat(brokenCookieRefresh.headers().firstValue("Set-Cookie").orElse(""))
+					.contains(AuthCookieSupport.REFRESH_COOKIE_NAME + "=")
+					.contains("Max-Age=0");
+			HttpResponse<String> blankCookieRefresh = sendWeb("/auth/refresh", "POST", null, null, ORIGIN,
+					AuthCookieSupport.REFRESH_COOKIE_NAME + "=");
+			assertThat(blankCookieRefresh.statusCode()).isEqualTo(401);
+			assertThat(blankCookieRefresh.headers().firstValue("Set-Cookie").orElse("")).contains("Max-Age=0");
+
+			// Valid web refresh with empty body issues a fresh access token.
+			HttpResponse<String> refreshed = sendWeb("/auth/refresh", "POST", null, null, ORIGIN, cookieHeader);
+			assertThat(refreshed.statusCode()).isEqualTo(200);
+			assertThat(refreshed.headers().firstValue("Cache-Control")).hasValue("no-store");
+			assertThat(refreshed.headers().firstValue("Set-Cookie")).isEmpty();
+			JsonNode refreshedBody = json.readTree(refreshed.body());
+			String refreshedAccess = refreshedBody.path("accessToken").stringValue();
+			assertThat(refreshedBody.has("refreshToken")).isFalse();
+			assertThat(refreshedAccess).isNotEqualTo(firstAccess);
+			assertThat(me(refreshedAccess).statusCode()).isEqualTo(200);
+
+			// Web logout requires Bearer auth and allowed Origin before revoking Redis state.
+			assertThat(sendWeb("/auth/logout", "POST", null, null, ORIGIN, cookieHeader).statusCode()).isEqualTo(401);
+			assertThat(sendWeb("/auth/logout", "POST", null, refreshedAccess, null, cookieHeader).statusCode())
+					.isEqualTo(403);
+			assertThat(sendWeb("/auth/logout", "POST", null, refreshedAccess, "https://evil.test", cookieHeader)
+					.statusCode()).isEqualTo(403);
+			assertThat(me(refreshedAccess).statusCode()).isEqualTo(200);
+
+			// Valid web logout revokes Redis session and clears refresh cookie.
+			HttpResponse<String> loggedOut = sendWeb("/auth/logout", "POST", null, refreshedAccess, ORIGIN, cookieHeader);
+			assertThat(loggedOut.statusCode()).isEqualTo(204);
+			assertThat(loggedOut.headers().firstValue("Cache-Control")).hasValue("no-store");
+			assertThat(loggedOut.headers().firstValue("Set-Cookie").orElse(""))
+					.contains(AuthCookieSupport.REFRESH_COOKIE_NAME + "=")
+					.contains("Max-Age=0")
+					.contains("HttpOnly")
+					.contains("Path=/api/v1/auth");
+			assertThat(me(refreshedAccess).statusCode()).isEqualTo(401);
+
+			// Refresh with revoked cookie returns 401 and clears the cookie.
+			HttpResponse<String> revokedRefresh = sendWeb("/auth/refresh", "POST", null, null, ORIGIN, cookieHeader);
+			assertThat(revokedRefresh.statusCode()).isEqualTo(401);
+			assertThat(revokedRefresh.headers().firstValue("Set-Cookie").orElse("")).contains("Max-Age=0");
+		} finally {
+			redisTemplate.delete(redisKey);
+			jdbc.update("delete from users where email = ?", email);
+		}
+	}
+
+	private String extractCookiePair(String setCookie) {
+		int separator = setCookie.indexOf(';');
+		return separator >= 0 ? setCookie.substring(0, separator) : setCookie;
+	}
+
+	private HttpResponse<String> sendWeb(String path, String method, String body, String token, String origin,
+			String cookie) throws Exception {
+		return send(path, method, body, token, origin, AuthCookieSupport.WEB_CLIENT_VALUE, cookie);
+	}
+
 	private HttpResponse<String> me(String access) throws Exception {
 		return send("/users/me", "GET", null, access, null);
 	}
@@ -173,9 +309,16 @@ class AccountApiTests {
 
 	private HttpResponse<String> send(String path, String method, String body, String token, String origin)
 			throws Exception {
+		return send(path, method, body, token, origin, null, null);
+	}
+
+	private HttpResponse<String> send(String path, String method, String body, String token, String origin,
+			String clientHeader, String cookie) throws Exception {
 		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path));
 		if (token != null) request.header("Authorization", "Bearer " + token);
 		if (origin != null) request.header("Origin", origin);
+		if (clientHeader != null) request.header(AuthCookieSupport.CLIENT_HEADER, clientHeader);
+		if (cookie != null) request.header("Cookie", cookie);
 		if (body != null) request.header("Content-Type", "application/json");
 		request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
 		return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
