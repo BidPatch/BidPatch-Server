@@ -2,12 +2,10 @@ package com.bidpatch.server.tracking.imports.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport.Status;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
 import com.bidpatch.server.user.domain.User;
-import com.bidpatch.server.user.repository.RedisTokenRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
@@ -18,12 +16,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @Transactional
-@MockitoBean(types = {RedisTokenRepository.class, G2bNoticeClient.class})
 class NoticeImportRepositoryTest {
 
 	private static final Instant CUTOFF = Instant.parse("2026-12-15T00:00:00Z");
