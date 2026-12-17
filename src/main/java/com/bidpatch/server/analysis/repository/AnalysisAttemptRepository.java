@@ -25,18 +25,6 @@ public interface AnalysisAttemptRepository extends JpaRepository<AnalysisAttempt
 			Pageable pageable
 	);
 
-	@Query("select attempt.id from AnalysisAttempt attempt"
-			+ " where attempt.checklistId is not null"
-			+ " and attempt.status in :statuses"
-			+ " and attempt.nextRunAt is not null"
-			+ " and attempt.nextRunAt <= :now"
-			+ " order by attempt.nextRunAt asc, attempt.id asc")
-	List<Long> findDueChecklistIds(
-			@Param("statuses") List<AnalysisAttempt.Status> statuses,
-			@Param("now") Instant now,
-			Pageable pageable
-	);
-
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select attempt from AnalysisAttempt attempt where attempt.id = :id")
 	Optional<AnalysisAttempt> findByIdForUpdate(@Param("id") Long id);

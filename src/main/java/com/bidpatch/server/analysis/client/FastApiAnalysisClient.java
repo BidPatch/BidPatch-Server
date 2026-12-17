@@ -3,7 +3,9 @@ package com.bidpatch.server.analysis.client;
 import com.bidpatch.server.analysis.client.FastApiClientException.Kind;
 import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
+import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.dto.SubmitDocumentReviewRequest;
 import com.bidpatch.server.analysis.dto.SubmitInitialChecklistRequest;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import java.io.IOException;
@@ -55,9 +57,17 @@ public class FastApiAnalysisClient {
 	}
 
 	public AcceptedAnalysisResponse submitInitialChecklist(Long noticeVersionId, String idempotencyKey) {
+		return submitAnalysis(SubmitInitialChecklistRequest.forVersion(noticeVersionId), idempotencyKey);
+	}
+
+	public AcceptedAnalysisResponse submitDocumentReview(Long reviewId, String idempotencyKey) {
+		return submitAnalysis(SubmitDocumentReviewRequest.forReview(reviewId), idempotencyKey);
+	}
+
+	private AcceptedAnalysisResponse submitAnalysis(Object requestPayload, String idempotencyKey) {
 		requireConfigured();
 		URI uri = URI.create(baseUrl + ANALYSES_PATH);
-		String body = writeJson(SubmitInitialChecklistRequest.forVersion(noticeVersionId));
+		String body = writeJson(requestPayload);
 		RawResponse response = send("POST", uri, idempotencyKey, body);
 
 		if (response.status() == 202) {
@@ -106,20 +116,28 @@ public class FastApiAnalysisClient {
 	}
 
 	public InitialChecklistAnalysisResult parseInitialChecklistResult(JsonNode resultNode) {
+		return parseResult(resultNode, InitialChecklistAnalysisResult.class, "체크리스트");
+	}
+
+	public DocumentReviewAnalysisResult parseDocumentReviewResult(JsonNode resultNode) {
+		return parseResult(resultNode, DocumentReviewAnalysisResult.class, "서류 검토");
+	}
+
+	private <T> T parseResult(JsonNode resultNode, Class<T> resultType, String label) {
 		if (resultNode == null || resultNode.isNull() || !resultNode.isObject()) {
 			throw new FastApiClientException(Kind.INVALID_RESPONSE, "ANALYSIS_RESULT_INVALID",
-					"체크리스트 분석 결과가 비어 있습니다.", false);
+					label + " 분석 결과가 비어 있습니다.", false);
 		}
 		try {
-			InitialChecklistAnalysisResult parsed = mapper.treeToValue(resultNode, InitialChecklistAnalysisResult.class);
+			T parsed = mapper.treeToValue(resultNode, resultType);
 			if (parsed == null) {
 				throw new FastApiClientException(Kind.INVALID_RESPONSE, "ANALYSIS_RESULT_INVALID",
-						"체크리스트 분석 결과를 해석할 수 없습니다.", false);
+						label + " 분석 결과를 해석할 수 없습니다.", false);
 			}
 			return parsed;
 		} catch (JacksonException exception) {
 			throw new FastApiClientException(Kind.INVALID_RESPONSE, "ANALYSIS_RESULT_INVALID",
-					"체크리스트 분석 결과 형식이 올바르지 않습니다.", false, exception);
+					label + " 분석 결과 형식이 올바르지 않습니다.", false, exception);
 		}
 	}
 
