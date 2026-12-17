@@ -44,4 +44,16 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
 			  )
 			""")
 	long sumCurrentSizeBytes(@Param("trackedNoticeId") Long trackedNoticeId);
+
+	@Query("""
+			select d
+			from Document d
+			where d.trackedNoticeId = :trackedNoticeId
+			  and d.deletedAt is null
+			  and not exists (
+			      select 1 from Document child where child.replacesDocument = d
+			  )
+			order by d.id asc
+			""")
+	List<Document> findCurrentDocumentsOrderByIdAsc(@Param("trackedNoticeId") Long trackedNoticeId);
 }

@@ -85,9 +85,6 @@ public class DocumentService {
 		if (result == null) {
 			throw DocumentException.storageUnavailable();
 		}
-		if (result.created()) {
-			scheduleReviewIfReady(trackedNoticeId);
-		}
 		return result.response();
 	}
 
@@ -130,7 +127,6 @@ public class DocumentService {
 			return;
 		}
 		document.softDelete(Instant.now());
-		runAfterCommit(() -> scheduleReviewIfReady(trackedNoticeId));
 	}
 
 	@Transactional(readOnly = true)
@@ -223,25 +219,6 @@ public class DocumentService {
 				}
 			}
 		});
-	}
-
-	private void runAfterCommit(Runnable action) {
-		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-			action.run();
-			return;
-		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				action.run();
-			}
-		});
-	}
-
-	private void scheduleReviewIfReady(Long trackedNoticeId) {
-		// TODO(submission.review): FastAPI 분석 연동 구현 시 최신 체크리스트가 READY이고
-		// 현재 유효 문서 집합이 변경된 경우 새 서류 검토(reviews·review_documents·analysis_attempts)를
-		// 트랜잭션 커밋 이후 비동기로 예약한다.
 	}
 
 	private static String requestFingerprint(String contentSha256, String fileName, Long replacesDocumentId) {

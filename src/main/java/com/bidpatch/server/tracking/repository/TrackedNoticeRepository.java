@@ -20,6 +20,10 @@ public interface TrackedNoticeRepository extends JpaRepository<TrackedNotice, Lo
 	Optional<TrackedNotice> findByUserIdAndNoticeId(Long userId, Long noticeId);
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select t from TrackedNotice t where t.id = :id")
+	Optional<TrackedNotice> findByIdForUpdate(@Param("id") Long id);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select t from TrackedNotice t where t.id = :id and t.userId = :userId")
 	Optional<TrackedNotice> findByIdAndUserIdForUpdate(
 			@Param("id") Long id,

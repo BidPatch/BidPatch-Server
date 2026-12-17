@@ -7,6 +7,7 @@ import com.bidpatch.server.analysis.client.FastApiAnalysisClient.RawResponse;
 import com.bidpatch.server.analysis.client.FastApiClientException.Kind;
 import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
+import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
 import java.io.IOException;
 import java.net.URI;
@@ -53,6 +54,61 @@ class FastApiAnalysisClientTest {
 		assertThat(capturedToken.get()).isEqualTo("svc-token");
 		assertThat(capturedKey.get()).isEqualTo("analysis:initial_checklist:42:1");
 		assertThat(capturedBody.get()).contains("\"type\":\"INITIAL_CHECKLIST\"").contains("\"noticeVersionId\":\"42\"");
+	}
+
+	@Test
+	void submitsDocumentReviewAndParsesSucceededResult() {
+		AtomicReference<String> capturedKey = new AtomicReference<>();
+		AtomicReference<String> capturedBody = new AtomicReference<>();
+
+		FastApiAnalysisClient submitClient = new FastApiAnalysisClient("http://127.0.0.1:8000", "svc-token",
+				(method, uri, token, key, body) -> {
+					capturedKey.set(key);
+					capturedBody.set(body);
+					return new RawResponse(202, "{\"analysisId\":\"ana_rev_01\",\"status\":\"QUEUED\"}");
+				});
+
+		AcceptedAnalysisResponse accepted = submitClient.submitDocumentReview(77L, "analysis:document_review:77:1");
+		assertThat(accepted.analysisId()).isEqualTo("ana_rev_01");
+		assertThat(capturedKey.get()).isEqualTo("analysis:document_review:77:1");
+		assertThat(capturedBody.get()).contains("\"type\":\"DOCUMENT_REVIEW\"").contains("\"reviewId\":\"77\"");
+
+		String pollBody = """
+				{
+				  "analysisId": "ana_rev_01",
+				  "type": "DOCUMENT_REVIEW",
+				  "status": "SUCCEEDED",
+				  "result": {
+				    "reviewId": "77",
+				    "items": [
+				      {
+				        "checklistItemId": "301",
+				        "status": "SATISFIED",
+				        "reason": "제출 서류에서 요건을 확인했다.",
+				        "nextAction": null,
+				        "noticeEvidence": [
+				          {"noticeVersionId": "10", "attachmentId": "20", "location": "1쪽", "excerpt": "제안서 제출"}
+				        ],
+				        "documentEvidence": [
+				          {"documentId": "501", "location": "2쪽", "excerpt": "기술제안서 본문"}
+				        ]
+				      }
+				    ]
+				  },
+				  "failure": null
+				}
+				""";
+		FastApiAnalysisClient pollClient = new FastApiAnalysisClient("http://127.0.0.1:8000", "svc-token",
+				(m, u, t, k, b) -> new RawResponse(200, pollBody));
+		AnalysisStatusResponse polled = pollClient.getAnalysis("ana_rev_01");
+		DocumentReviewAnalysisResult parsed = pollClient.parseDocumentReviewResult(polled.result());
+
+		assertThat(parsed.reviewId()).isEqualTo("77");
+		assertThat(parsed.items()).hasSize(1);
+		assertThat(parsed.items().getFirst().status()).isEqualTo("SATISFIED");
+		assertThat(parsed.items().getFirst().nextAction()).isNull();
+		assertThat(parsed.items().getFirst().documentEvidence()).hasSize(1);
+		assertThat(parsed.items().getFirst().documentEvidence().getFirst().documentId()).isEqualTo("501");
 	}
 
 	@Test

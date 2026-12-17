@@ -157,6 +157,33 @@ public class AnalysisAttempt {
 		);
 	}
 
+	public static AnalysisAttempt queuedForReview(
+			Long reviewId,
+			int attemptNumber,
+			Instant now,
+			Instant nextRunAt,
+			Instant expiresAt
+	) {
+		Objects.requireNonNull(reviewId, "reviewId");
+		if (attemptNumber <= 0) {
+			throw new IllegalArgumentException("attemptNumber must be positive");
+		}
+		String key = "analysis:document_review:" + reviewId + ":" + attemptNumber;
+		return new AnalysisAttempt(
+				null,
+				null,
+				reviewId,
+				attemptNumber,
+				key,
+				null,
+				Status.QUEUED,
+				Objects.requireNonNull(nextRunAt, "nextRunAt"),
+				Objects.requireNonNull(expiresAt, "expiresAt"),
+				null,
+				Objects.requireNonNull(now, "now")
+		);
+	}
+
 	public void leaseUntil(Instant leaseUntil) {
 		this.nextRunAt = Objects.requireNonNull(leaseUntil, "leaseUntil");
 	}

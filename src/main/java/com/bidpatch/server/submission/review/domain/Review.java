@@ -91,6 +91,46 @@ public class Review {
 		this.completedAt = completedAt;
 	}
 
+	public static Review queued(Long trackedNoticeId, Long checklistId, String documentSetHash, Instant now) {
+		return new Review(trackedNoticeId, checklistId, documentSetHash, Status.QUEUED, null, now, now, null);
+	}
+
+	public void markRunning(Instant now) {
+		Objects.requireNonNull(now, "now");
+		if (this.status == Status.QUEUED) {
+			this.status = Status.RUNNING;
+			this.failure = null;
+			this.updatedAt = now;
+		}
+	}
+
+	public void requeue(Instant now) {
+		Objects.requireNonNull(now, "now");
+		if (this.status != Status.READY) {
+			this.status = Status.QUEUED;
+			this.failure = null;
+			this.completedAt = null;
+			this.updatedAt = now;
+		}
+	}
+
+	public void markReady(Instant now) {
+		Objects.requireNonNull(now, "now");
+		this.status = Status.READY;
+		this.failure = null;
+		this.completedAt = now;
+		this.updatedAt = now;
+	}
+
+	public void markFailed(FailureDetails failure, Instant now) {
+		Objects.requireNonNull(failure, "failure");
+		Objects.requireNonNull(now, "now");
+		this.status = Status.FAILED;
+		this.failure = failure;
+		this.completedAt = null;
+		this.updatedAt = now;
+	}
+
 	public Long getId() {
 		return id;
 	}
