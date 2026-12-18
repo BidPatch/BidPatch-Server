@@ -357,7 +357,7 @@ class NoticeImportWorkerTest {
 
 	private static CollectedOriginals originals(String hash) {
 		return new CollectedOriginals("notices/body.pdf", "metadata-hash", hash, List.of(new CollectedAttachment(
-				"규격서.pdf", "https://www.g2b.go.kr/spec.pdf", "notices/spec.pdf", "attachment-hash")));
+				"규격서.pdf", "https://www.g2b.go.kr/spec.pdf", "notices/spec.pdf", "attachment-hash", "과업지시서", 2)));
 	}
 
 	private static G2bNoticeSnapshot snapshot(String revision, Notice.Status status) {

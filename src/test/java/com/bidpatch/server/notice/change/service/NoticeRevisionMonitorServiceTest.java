@@ -171,7 +171,8 @@ class NoticeRevisionMonitorServiceTest {
 				"g2b/v2.pdf",
 				NoticeOriginalCollector.metadataHash(metaJsonV2),
 				"snap-v2",
-				List.of(new CollectedAttachment("정정공고문.pdf", "https://www.g2b.go.kr/v2.pdf", "g2b/v2.pdf", "h".repeat(64)))
+				List.of(new CollectedAttachment("정정공고문.pdf", "https://www.g2b.go.kr/v2.pdf", "g2b/v2.pdf", "h".repeat(64),
+						"공고서", 1))
 		);
 
 		when(noticeRepository.findById(10L)).thenReturn(Optional.of(notice));

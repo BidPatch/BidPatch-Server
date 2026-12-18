@@ -106,7 +106,8 @@ class NoticeImportCollectionService {
 				snapshot.publishedAt(), snapshot.bidDeadlineAt(), snapshot.sourceUrl(), originals.documentRef(),
 				originals.sourceMetadataHash(), originals.snapshotHash(), now));
 		noticeAttachmentRepository.saveAll(originals.attachments().stream()
-				.map(file -> new NoticeAttachment(version, file.fileName(), file.sourceUrl(), file.storageKey(), file.contentSha256()))
+				.map(file -> new NoticeAttachment(version, file.fileName(), file.sourceUrl(), file.storageKey(),
+						file.contentSha256(), file.documentKind(), file.sourceSequence()))
 				.toList());
 		if (version.getVersionNumber() == 1) {
 			checklistAnalysisService.enqueueInitialChecklist(version, now);

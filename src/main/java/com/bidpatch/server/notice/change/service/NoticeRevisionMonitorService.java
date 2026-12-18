@@ -297,8 +297,8 @@ public class NoticeRevisionMonitorService {
 				now
 		));
 		noticeAttachmentRepository.saveAll(originals.attachments().stream()
-				.map(file -> new NoticeAttachment(
-						savedVersion, file.fileName(), file.sourceUrl(), file.storageKey(), file.contentSha256()))
+				.map(file -> new NoticeAttachment(savedVersion, file.fileName(), file.sourceUrl(), file.storageKey(),
+						file.contentSha256(), file.documentKind(), file.sourceSequence()))
 				.toList());
 
 		if (nextVersionNumber == 1) {

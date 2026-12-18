@@ -35,6 +35,14 @@ public class NoticeAttachment {
 	@Column(name = "content_sha256", nullable = false, length = 64)
 	private String contentSha256;
 
+	/** {@code atchDocDivNm} of the attachment-only API; {@code null} for general-lookup links and older rows. */
+	@Column(name = "document_kind", nullable = true, length = 50)
+	private String documentKind;
+
+	/** {@code atchSno} of the attachment-only API; {@code null} for general-lookup links and older rows. */
+	@Column(name = "source_sequence", nullable = true)
+	private Integer sourceSequence;
+
 	protected NoticeAttachment() {
 	}
 
@@ -45,11 +53,25 @@ public class NoticeAttachment {
 			String storageKey,
 			String contentSha256
 	) {
+		this(noticeVersion, fileName, sourceUrl, storageKey, contentSha256, null, null);
+	}
+
+	public NoticeAttachment(
+			NoticeVersion noticeVersion,
+			String fileName,
+			String sourceUrl,
+			String storageKey,
+			String contentSha256,
+			String documentKind,
+			Integer sourceSequence
+	) {
 		this.noticeVersion = Objects.requireNonNull(noticeVersion, "noticeVersion");
 		this.fileName = Objects.requireNonNull(fileName, "fileName");
 		this.sourceUrl = Objects.requireNonNull(sourceUrl, "sourceUrl");
 		this.storageKey = Objects.requireNonNull(storageKey, "storageKey");
 		this.contentSha256 = Objects.requireNonNull(contentSha256, "contentSha256");
+		this.documentKind = documentKind;
+		this.sourceSequence = sourceSequence;
 	}
 
 	public Long getId() {
@@ -74,5 +96,13 @@ public class NoticeAttachment {
 
 	public String getContentSha256() {
 		return contentSha256;
+	}
+
+	public String getDocumentKind() {
+		return documentKind;
+	}
+
+	public Integer getSourceSequence() {
+		return sourceSequence;
 	}
 }
