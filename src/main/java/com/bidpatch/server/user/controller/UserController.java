@@ -11,6 +11,7 @@ import com.bidpatch.server.user.dto.RefreshTokenRequest;
 import com.bidpatch.server.user.dto.RefreshTokenResponse;
 import com.bidpatch.server.user.dto.SignupRequest;
 import com.bidpatch.server.user.dto.SignupResponse;
+import com.bidpatch.server.user.dto.NotificationPreferencesRequest;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
@@ -26,6 +27,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -127,5 +129,14 @@ class UserController {
 	@GetMapping("/users/me")
 	ResponseEntity<MeResponse> me(@User UserSummary user) {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MeResponse(user));
+	}
+
+	@PatchMapping("/users/me/notification-preferences")
+	ResponseEntity<MeResponse> updateNotificationPreferences(
+			@User UserSummary user,
+			@RequestBody(required = false) NotificationPreferencesRequest request
+	) {
+		UserSummary updated = userService.updateNotificationPreferences(user.userId(), request);
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new MeResponse(updated));
 	}
 }

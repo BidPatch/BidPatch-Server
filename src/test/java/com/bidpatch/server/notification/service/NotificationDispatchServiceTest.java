@@ -23,7 +23,13 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.bidpatch.server.mail.WebLinks;
+import com.bidpatch.server.mail.outbox.EmailOutboxRequest;
+import com.bidpatch.server.mail.outbox.EmailOutboxService;
+import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
+import com.bidpatch.server.notice.checklist.repository.ChecklistItemRepository;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -37,14 +43,19 @@ class NotificationDispatchServiceTest {
 	private final TrackedNoticeRepository trackedNoticeRepository = mock(TrackedNoticeRepository.class);
 	private final ReviewItemRepository reviewItemRepository = mock(ReviewItemRepository.class);
 	private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+	private final ChecklistItemRepository checklistItemRepository = mock(ChecklistItemRepository.class);
+	private final NoticeChangeRepository noticeChangeRepository = mock(NoticeChangeRepository.class);
+	private final EmailOutboxService emailOutboxService = mock(EmailOutboxService.class);
+	private final WebLinks webLinks = new WebLinks("https://app.bidpatch.test", new MockEnvironment());
 
 	private NotificationDispatchService service;
 
 	@BeforeEach
 	void setUp() {
 		when(txManager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
-		service = new NotificationDispatchService(
-				notificationRepository, trackedNoticeRepository, reviewItemRepository, txManager);
+		when(notificationRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+		service = new NotificationDispatchService(notificationRepository, trackedNoticeRepository, reviewItemRepository,
+				checklistItemRepository, noticeChangeRepository, emailOutboxService, webLinks, txManager);
 	}
 
 	@Test
@@ -120,6 +131,57 @@ class NotificationDispatchServiceTest {
 
 		service.notifyChecklistReady(1L, 51L, 601L, "공고", 12, NOW);
 		verify(notificationRepository).saveAndFlush(any());
+	}
+
+	@Test
+	void queuesRevisionMailPerTrackerAndActionRequiredMailOnlyForAutoReviewGaps() {
+		TrackedNotice tracker1 = tracked(101L, 10L, 1L, null);
+		TrackedNotice tracker2 = tracked(102L, 20L, 1L, null);
+		when(trackedNoticeRepository.findByNoticeIdAndUntrackedAtIsNullOrderByIdAsc(1L))
+				.thenReturn(List.of(tracker1, tracker2));
+		when(trackedNoticeRepository.findById(101L)).thenReturn(Optional.of(tracker1));
+
+		service.notifyRevisionReady(1L, 52L, 701L, "001", "네트워크 유지관리", 2, 30, Set.of(101L), NOW);
+
+		ArgumentCaptor<EmailOutboxRequest> requests = ArgumentCaptor.forClass(EmailOutboxRequest.class);
+		verify(emailOutboxService, times(2)).enqueue(requests.capture(), any());
+		EmailOutboxRequest first = requests.getAllValues().get(0);
+		assertThat(first.userId()).isEqualTo(10L);
+		assertThat(first.trackedNoticeId()).isEqualTo(101L);
+		assertThat(first.templateCode()).isEqualTo("REVISION_READY");
+		assertThat(first.dedupKey()).isEqualTo("email:revision-ready:10:701");
+		assertThat(first.subject()).isEqualTo("[BidPatch] 정정공고(001) 반영 · 네트워크 유지관리");
+		assertThat(first.textBody()).contains("다시 검토하고 있어요", "https://app.bidpatch.test/#/detail?id=101&tab=changes");
+		assertThat(requests.getAllValues().get(1).textBody()).doesNotContain("다시 검토하고 있어요");
+
+		Review review = Review.queued(101L, 501L, "h".repeat(64), Review.TriggerSource.AUTO_REVISION, NOW);
+		ReviewItem missing = new ReviewItem(review, 7L, ReviewItem.Status.MISSING, "없음", "서약서 제출", List.of(), List.of());
+		ReviewItem satisfied = new ReviewItem(review, 8L, ReviewItem.Status.SATISFIED, "충족", null, List.of(), List.of());
+		when(reviewItemRepository.findByReviewIdOrderByChecklistPositionAsc(901L)).thenReturn(List.of(missing, satisfied));
+		when(reviewItemRepository.findByReviewIdOrderByChecklistPositionAsc(902L)).thenReturn(List.of(satisfied));
+		when(reviewItemRepository.findByReviewIdOrderByChecklistPositionAsc(903L)).thenReturn(List.of(missing));
+
+		service.notifyReviewReady(101L, 52L, 901L, Review.TriggerSource.AUTO_REVISION, "네트워크 유지관리", NOW);
+		service.notifyReviewReady(101L, 52L, 902L, Review.TriggerSource.AUTO_REVISION, "네트워크 유지관리", NOW);
+		service.notifyReviewReady(101L, 52L, 903L, Review.TriggerSource.MANUAL, "네트워크 유지관리", NOW);
+
+		verify(emailOutboxService, times(3)).enqueue(requests.capture(), any());
+		EmailOutboxRequest action = requests.getAllValues().get(requests.getAllValues().size() - 1);
+		assertThat(action.templateCode()).isEqualTo("AUTO_REVIEW_ACTION_REQUIRED");
+		assertThat(action.dedupKey()).isEqualTo("email:review-ready:10:901");
+		assertThat(action.textBody()).contains("[미확인] 제출 요건", "다음 조치: 서약서 제출", "&tab=checklist");
+	}
+
+	@Test
+	void keepsInAppNotificationWhenQueueingMailFails() {
+		TrackedNotice tracker = tracked(101L, 10L, 1L, null);
+		when(trackedNoticeRepository.findByNoticeIdAndUntrackedAtIsNullOrderByIdAsc(1L)).thenReturn(List.of(tracker));
+		when(emailOutboxService.enqueue(any(), any())).thenThrow(new IllegalStateException("outbox down"));
+
+		service.notifyRevisionReady(1L, 52L, 701L, "001", "공고", 1, 1, Set.of(), NOW);
+
+		verify(notificationRepository, times(2)).saveAndFlush(any());
+		verify(emailOutboxService, times(1)).enqueue(any(), any());
 	}
 
 	private static TrackedNotice tracked(Long id, Long userId, Long noticeId, Instant untrackedAt) {

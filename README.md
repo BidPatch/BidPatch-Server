@@ -137,9 +137,36 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 ## 인앱 알림
 
-체크리스트 생성 완료·실패, 정정공고 반영·실패, 수동·정정 자동 서류 검토 완료·보완 필요·실패, 최초 원문 수집 실패가 확정되면 커밋 직후 `notifications` 테이블에 사용자별 알림이 멱등 키(`dedup_key`) 기준으로 저장됩니다.
+체크리스트 생성 완료·실패, 정정공고 반영·실패, 수동·정정 자동 서류 검토 완료·보완 필요·실패, 최초 원문 수집 실패, 마감 24시간 전 리마인더(`DEADLINE_APPROACHING`)가 확정되면 커밋 직후 `notifications` 테이블에 사용자별 알림이 멱등 키(`dedup_key`) 기준으로 저장됩니다.
 
 - `GET /api/v1/notifications` (`?unreadOnly=`, `?limit=`, `?cursor=`): 최신순 커서 페이징 목록과 `unreadCount` 조회
 - `GET /api/v1/notifications/unread-count`: 미읽음 개수와 최신 알림 ID(`latestNotificationId`) 경량 폴링 조회
 - `PATCH /api/v1/notifications/{notificationId}/read`: 단건 읽음 처리 (멱등)
 - `POST /api/v1/notifications/read-all`: 내 미읽음 알림 전체 읽음 처리
+
+## 이메일 알림
+
+인앱 알림 중 아래 세 가지는 메일로도 보냅니다. 이메일 인증을 마쳤고 수신 설정을 켠 사용자만 받습니다. 새 계정과 기존 계정 모두 기본값은 켬입니다.
+
+| 메일 | 보내는 때 | 링크 탭 |
+| --- | --- | --- |
+| 정정공고 반영 | 정정 비교가 끝나면 추적 중인 사용자마다 | 변경 이력 |
+| 정정 후 서류 보완 필요 | 정정 뒤 자동 재검토에서 보완 필요·미확인 항목이 나오면 따로 한 통 (모두 충족이면 보내지 않음) | 체크리스트 |
+| 마감 D-1 | 매시 10분(KST), 24시간 안의 입찰 마감·항목별 제출 기한을 추적 공고마다 묶어서. 미제출 단위가 있거나, 보완 필요가 남았거나, 제출 여부를 알 수 없을 때만 | 제출 표시 |
+
+- `PATCH /api/v1/users/me/notification-preferences` (`{"emailNotificationsEnabled": false}`)로 수신을 끄고 켭니다. `GET /api/v1/users/me`의 `user.emailNotificationsEnabled`로 현재 값을 봅니다.
+- 메일은 인앱 알림과 같은 트랜잭션에서 `email_outbox`에 쌓이고, 발송 워커가 5초마다 최대 10건을 보냅니다. 실패하면 1분·5분·15분·1시간 뒤 다시 보내고 5번 실패하면 멈춥니다. 보내기 직전에 수신 설정·추적 여부·만료(마감 리마인더는 마감 시각)를 다시 확인합니다. 완료된 행은 30일 뒤 지웁니다.
+- 한 번 알린 마감 시각은 `deadline_reminders`에 남겨 다시 알리지 않습니다. 정정으로 새 기한이 생기면 그 기한만 새로 알립니다.
+- 메일에는 공고명·항목 제목·변경 요약만 넣고 업로드 서류 원문과 근거 발췌문은 넣지 않습니다.
+- 모든 메일은 `src/main/resources/mail/layout.html` 틀(로고·라벨·제목·본문 카드·바닥글)을 함께 씁니다. 로고 `mail/bidpatch-mark.png`는 외부 이미지 주소 없이 메일에 인라인(CID)으로 첨부됩니다. 텍스트 본문도 함께 보내 HTML을 끈 메일 앱에서도 읽을 수 있습니다.
+- 디자인 확인용 미리보기: `MAIL_PREVIEW_DIR=/tmp/bidpatch-mail ./gradlew test --tests '*MailPreviewWriter'`를 실행하면 메일 4종의 HTML을 그 폴더에 씁니다.
+- 기동할 때 `notifications.type`의 CHECK 제약이 현재 알림 종류를 모두 허용하도록 맞춥니다. Hibernate `ddl-auto=update`는 이 제약을 고치지 않기 때문입니다.
+
+| 환경 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `BIDPATCH_WEB_BASE_URL` | `BIDPATCH_WEB_ORIGIN` | 메일 버튼이 여는 웹 주소. 비어 있으면 버튼을 넣지 않고, `prod`에서는 필수 |
+| `BIDPATCH_MAIL_OUTBOX_ENABLED` | `true` | 발송 워커 실행 여부 |
+| `BIDPATCH_MAIL_OUTBOX_POLL_DELAY_MS` | `5000` | 발송 워커 간격 |
+| `BIDPATCH_DEADLINE_REMINDER_ENABLED` | `true` | 마감 리마인더 실행 여부 |
+
+`BIDPATCH_MAIL_ENABLED=false`이면 대기열의 메일도 서버 로그에만 남습니다.

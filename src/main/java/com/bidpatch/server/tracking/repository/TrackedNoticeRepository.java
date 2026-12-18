@@ -71,4 +71,11 @@ public interface TrackedNoticeRepository extends JpaRepository<TrackedNotice, Lo
 	List<Long> findActiveIdsByNoticeId(@Param("noticeId") Long noticeId);
 
 	List<TrackedNotice> findByNoticeIdAndUntrackedAtIsNullOrderByIdAsc(Long noticeId);
+
+	@Query("""
+			select distinct t.noticeId from TrackedNotice t, Notice n
+			where n.id = t.noticeId and t.untrackedAt is null and n.status <> com.bidpatch.server.notice.domain.Notice.Status.ENDED
+			order by t.noticeId asc
+			""")
+	List<Long> findActivelyTrackedOpenNoticeIds();
 }

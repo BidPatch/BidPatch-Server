@@ -15,6 +15,15 @@ class EmailTemplatesTest {
 		assertThat(message.to()).isEqualTo("user@example.com");
 		assertThat(message.textBody()).contains("인증코드: 000731").contains("10분");
 		assertThat(message.htmlBody()).contains("000731").contains("10분");
+		assertThat(message.htmlBody()).contains("cid:" + EmailLayout.LOGO_CID, "회원가입 인증", "<!doctype html>")
+				.doesNotContain("{{");
+	}
+
+	@Test
+	void layoutEscapesValuesAndDoesNotReplacePlaceholdersInsideContent() {
+		String html = EmailLayout.render(EmailLayout.Tone.WARNING, "<b>", "제목 <x>", "미리보기", "<p>{{title}}</p>", "끝");
+
+		assertThat(html).contains("&lt;b&gt;", "제목 &lt;x&gt;", "<p>{{title}}</p>", "#fff1e6");
 	}
 
 	@Test

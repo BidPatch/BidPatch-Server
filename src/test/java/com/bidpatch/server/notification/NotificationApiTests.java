@@ -1,7 +1,15 @@
 package com.bidpatch.server.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
+import com.bidpatch.server.mail.EmailMessage;
+import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.mail.outbox.EmailOutboxWorker;
+import com.bidpatch.server.notice.change.domain.ChangeItem;
+import com.bidpatch.server.notice.change.domain.NoticeChange;
+import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notification.service.NotificationDispatchService;
@@ -38,7 +46,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.mockito.ArgumentCaptor;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -50,7 +60,10 @@ import tools.jackson.databind.ObjectMapper;
 		"BIDPATCH_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 		"BIDPATCH_WEB_ORIGIN=https://bidpatch.test",
 		"bidpatch.analysis.poll-delay-ms=600000",
-		"bidpatch.revision-monitor.enabled=false"
+		"bidpatch.revision-monitor.enabled=false",
+		"bidpatch.deadline-reminder.enabled=false",
+		"bidpatch.mail.outbox.enabled=false",
+		"bidpatch.web.base-url=https://app.bidpatch.test/"
 })
 class NotificationApiTests {
 
@@ -108,6 +121,15 @@ class NotificationApiTests {
 
 	@Autowired
 	NotificationDispatchService notificationDispatchService;
+
+	@Autowired
+	NoticeChangeRepository noticeChangeRepository;
+
+	@Autowired
+	EmailOutboxWorker emailOutboxWorker;
+
+	@MockitoBean
+	EmailSender emailSender;
 
 	@Autowired
 	TransactionTemplate transactionTemplate;
@@ -267,6 +289,91 @@ class NotificationApiTests {
 		}
 	}
 
+	@Test
+	void queuesRevisionAndActionRequiredMailsOnlyForVerifiedSubscribedTrackers() {
+		List<Long> userIds = new ArrayList<>();
+		List<Long> noticeIds = new ArrayList<>();
+		try {
+			String suffix = UUID.randomUUID().toString().substring(0, 8);
+			User subscriber = userRepository.saveAndFlush(new User("구독자", "mail-on-" + suffix + "@bidpatch.test",
+					"test-hash", Instant.parse("2026-12-18T00:00:00Z")));
+			User unverified = saveUser("미인증", "mail-unverified-" + suffix + "@bidpatch.test", "Password123!");
+			User optedOut = new User("수신 거부", "mail-off-" + suffix + "@bidpatch.test", "test-hash",
+					Instant.parse("2026-12-18T00:00:00Z"));
+			optedOut.updateEmailNotifications(false);
+			optedOut = userRepository.saveAndFlush(optedOut);
+			userIds.add(subscriber.getId());
+			userIds.add(unverified.getId());
+			userIds.add(optedOut.getId());
+
+			Instant now = Instant.now();
+			Notice notice = noticeRepository.saveAndFlush(new Notice("R26BK-MAIL-" + suffix,
+					Notice.ProcurementRoute.SERVICE, Notice.Status.ACTIVE, now, Notice.CollectionStatus.READY, null, now));
+			noticeIds.add(notice.getId());
+			NoticeVersion before = noticeVersionRepository.saveAndFlush(new NoticeVersion(
+					notice, 1, "000", "일반공고", "공공 <클라우드> 운영 용역",
+					"조달청", "행정안전부", now.minusSeconds(7200), now.plusSeconds(86400),
+					"https://www.g2b.go.kr/v1", "g2b/v1.pdf", "d".repeat(64), "e".repeat(64), now));
+			NoticeVersion version = noticeVersionRepository.saveAndFlush(new NoticeVersion(
+					notice, 2, "001", "정정공고", "공공 <클라우드> 운영 용역",
+					"조달청", "행정안전부", now.minusSeconds(3600), now.plusSeconds(86400),
+					"https://www.g2b.go.kr/v2", "g2b/v2.pdf", "a".repeat(64), "b".repeat(64), now));
+			NoticeChange change = noticeChangeRepository.saveAndFlush(NoticeChange.queued(before, version, now));
+			transactionTemplate.executeWithoutResult(status -> noticeChangeRepository.findById(change.getId())
+					.orElseThrow().markReady(List.of(new ChangeItem(ChangeItem.Category.DOCUMENT,
+							ChangeItem.Kind.ADDED, "보안서약서 추가", null, List.of(), List.of()))));
+			Checklist checklist = checklistRepository.saveAndFlush(Checklist.queued(version, now));
+			ChecklistItem item = checklistItemRepository.saveAndFlush(new ChecklistItem(
+					checklist, null, 1, "보안서약서", "필수", List.of("보안서약서"), "서명 필요", null, "나라장터",
+					List.of(new NoticeEvidence(version.getId(), null, "3쪽", "보안서약서"))));
+			transactionTemplate.executeWithoutResult(status ->
+					checklistRepository.findById(checklist.getId()).orElseThrow().markReady(List.of(), now));
+
+			TrackedNotice subscribed = trackedNoticeRepository.saveAndFlush(
+					new TrackedNotice(subscriber.getId(), notice.getId(), now, null));
+			trackedNoticeRepository.saveAndFlush(new TrackedNotice(unverified.getId(), notice.getId(), now, null));
+			trackedNoticeRepository.saveAndFlush(new TrackedNotice(optedOut.getId(), notice.getId(), now, null));
+
+			Review autoReview = reviewRepository.saveAndFlush(Review.queued(
+					subscribed.getId(), checklist.getId(), "c".repeat(64), Review.TriggerSource.AUTO_REVISION, now));
+			reviewItemRepository.saveAndFlush(new ReviewItem(autoReview, item.getId(), ReviewItem.Status.MISSING,
+					"서약서 없음", "보안서약서를 올려 주세요", List.of(), List.of()));
+			transactionTemplate.executeWithoutResult(status ->
+					reviewRepository.findById(autoReview.getId()).orElseThrow().markReady(now));
+
+			for (int round = 0; round < 2; round++) {
+				notificationDispatchService.notifyRevisionReady(notice.getId(), version.getId(), change.getId(), "001",
+						version.getTitle(), 1, 1, Set.of(subscribed.getId()), now);
+				notificationDispatchService.notifyReviewReady(subscribed.getId(), version.getId(), autoReview.getId(),
+						Review.TriggerSource.AUTO_REVISION, version.getTitle(), now);
+			}
+
+			List<String> queued = jdbc.queryForList(
+					"select template_code from email_outbox where user_id in (?, ?, ?) order by id",
+					String.class, subscriber.getId(), unverified.getId(), optedOut.getId());
+			assertThat(queued).containsExactly("REVISION_READY", "AUTO_REVIEW_ACTION_REQUIRED");
+			assertThat(jdbc.queryForObject("select count(*) from notifications where user_id in (?, ?)",
+					Integer.class, unverified.getId(), optedOut.getId())).isEqualTo(2);
+
+			emailOutboxWorker.processBatch();
+			ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
+			verify(emailSender, times(2)).send(sent.capture());
+			EmailMessage revisionMail = sent.getAllValues().get(0);
+			assertThat(revisionMail.to()).isEqualTo(subscriber.getEmail());
+			assertThat(revisionMail.subject()).isEqualTo("[BidPatch] 정정공고(001) 반영 · 공공 <클라우드> 운영 용역");
+			assertThat(revisionMail.textBody()).contains("R26BK-MAIL-" + suffix, "[첨부 변경] 보안서약서 추가",
+					"다시 검토하고 있어요",
+					"https://app.bidpatch.test/#/detail?id=" + subscribed.getId() + "&tab=changes");
+			assertThat(revisionMail.htmlBody()).contains("공공 &lt;클라우드&gt; 운영 용역").doesNotContain("<클라우드>");
+			EmailMessage actionMail = sent.getAllValues().get(1);
+			assertThat(actionMail.subject()).startsWith("[BidPatch] 정정 후 서류 보완 필요 1건");
+			assertThat(actionMail.textBody()).contains("[미확인] 보안서약서", "다음 조치: 보안서약서를 올려 주세요",
+					"&tab=checklist");
+		} finally {
+			cleanup(userIds, noticeIds);
+		}
+	}
+
 	private User saveUser(String name, String email, String rawPassword) {
 		return userRepository.saveAndFlush(new User(name, email, passwordEncoder.encode(rawPassword)));
 	}
@@ -312,6 +419,7 @@ class NotificationApiTests {
 	private void cleanup(List<Long> userIds, List<Long> noticeIds) {
 		for (Long userId : userIds) {
 			redisTemplate.delete("bidpatch:auth:" + userId);
+			jdbc.update("delete from email_outbox where user_id = ?", userId);
 			jdbc.update("delete from notifications where user_id = ?", userId);
 			jdbc.update("""
 					delete from review_items
@@ -339,6 +447,10 @@ class NotificationApiTests {
 			jdbc.update("""
 					delete from checklists
 					where notice_version_id in (select id from notice_versions where notice_id = ?)
+					""", noticeId);
+			jdbc.update("""
+					delete from notice_changes
+					where to_version_id in (select id from notice_versions where notice_id = ?)
 					""", noticeId);
 			jdbc.update("delete from notice_versions where notice_id = ?", noticeId);
 			jdbc.update("delete from tracked_notices where notice_id = ?", noticeId);

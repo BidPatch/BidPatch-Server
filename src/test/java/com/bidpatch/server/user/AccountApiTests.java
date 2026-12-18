@@ -107,6 +107,7 @@ class AccountApiTests {
 			assertThat(signedUpUser.path("name").stringValue()).isEqualTo("테스트");
 			assertThat(signedUpUser.path("email").stringValue()).isEqualTo(email);
 			assertThat(signedUpUser.path("emailVerifiedAt").stringValue()).isNotBlank();
+			assertThat(signedUpUser.path("emailNotificationsEnabled").booleanValue()).isTrue();
 
 			HttpResponse<String> duplicate = send("/auth/signup", "POST",
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
@@ -320,6 +321,57 @@ class AccountApiTests {
 			redisTemplate.delete(redisKey);
 			jdbc.update("delete from users where email = ?", email);
 		}
+	}
+
+	@Test
+	void updatesEmailNotificationPreferenceForSignedInUser() throws Exception {
+		String email = UUID.randomUUID() + "@example.test";
+		String password = "Test-123";
+		// 가입 IP 제한(10분 5회)을 다른 테스트와 나눠 쓰지 않도록 계정을 직접 만든다.
+		User saved = userRepository.saveAndFlush(new User("알림", email, passwordEncoder.encode(password),
+				Instant.parse("2026-12-18T00:00:00Z")));
+		String id = saved.getId().toString();
+		try {
+			HttpResponse<String> login = send("/auth/login", "POST", """
+					{"email":"%s","password":"%s"}
+					""".formatted(email, password), null, null);
+			String access = access(login);
+
+			HttpResponse<String> off = send("/users/me/notification-preferences", "PATCH",
+					"{\"emailNotificationsEnabled\":false}", access, null);
+			assertThat(off.statusCode()).isEqualTo(200);
+			assertThat(off.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+			assertThat(json.readTree(off.body()).path("user").path("emailNotificationsEnabled").booleanValue()).isFalse();
+			assertThat(json.readTree(me(access).body()).path("user").path("emailNotificationsEnabled").booleanValue())
+					.isFalse();
+
+			HttpResponse<String> missing = send("/users/me/notification-preferences", "PATCH", "{}", access, null);
+			assertThat(missing.statusCode()).isEqualTo(400);
+			assertThat(json.readTree(missing.body()).path("code").stringValue()).isEqualTo("INVALID_REQUEST");
+
+			HttpResponse<String> on = send("/users/me/notification-preferences", "PATCH",
+					"{\"emailNotificationsEnabled\":true}", access, null);
+			assertThat(json.readTree(on.body()).path("user").path("emailNotificationsEnabled").booleanValue()).isTrue();
+
+			HttpResponse<String> anonymous = send("/users/me/notification-preferences", "PATCH",
+					"{\"emailNotificationsEnabled\":false}", null, null);
+			assertThat(anonymous.statusCode()).isEqualTo(401);
+		} finally {
+			userRepository.deleteById(Long.valueOf(id));
+			redisTemplate.delete("bidpatch:auth:" + id);
+		}
+	}
+
+	@Test
+	void legacyRowsInsertedWithoutPreferenceDefaultToEnabled() {
+		transactions.executeWithoutResult(status -> {
+			status.setRollbackOnly();
+			String email = UUID.randomUUID() + "@example.test";
+			jdbc.update("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)", "기존", email, "test-hash");
+			Boolean enabled = jdbc.queryForObject("SELECT email_notifications_enabled FROM users WHERE email = ?",
+					Boolean.class, email);
+			assertThat(enabled).isTrue();
+		});
 	}
 
 	private String extractCookiePair(String setCookie) {
