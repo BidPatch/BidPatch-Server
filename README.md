@@ -53,6 +53,53 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 
 배포 시 `prod` 프로필과 환경별 `BIDPATCH_JWT_ISSUER`를 사용합니다. 개발·CI는 서명키 없이 기동할 수 있으며 이때 로그인과 갱신은 `503`을 반환합니다. Redis 인증으로 전환할 때 기존 로그인 사용자는 다시 로그인합니다.
 
+## 회원가입 이메일 인증과 메일 발송
+
+회원가입은 이메일로 받은 6자리 인증코드를 확인한 뒤에만 완료됩니다. 인증 전에는 계정을 만들지 않습니다.
+
+1. `POST /api/v1/auth/email-verifications` `{ "email" }` → `202` (`expiresAt` 10분, `resendAvailableAt` 60초). 같은 이메일로 다시 호출하면 이전 코드를 무효로 하고 새 코드를 보냅니다.
+2. `POST /api/v1/auth/email-verifications/verify` `{ "email", "code" }` → `200` `{ "verificationToken", "expiresAt" }` (토큰 30분).
+3. `POST /api/v1/auth/signup` `{ "name", "email", "password", "verificationToken" }` → `201`. `users.email_verified_at`을 기록하고 토큰을 소비합니다.
+
+| 상황 | 응답 |
+| --- | --- |
+| 이미 가입된 이메일 | `409 EMAIL_ALREADY_EXISTS` |
+| 재발송 60초 이내 · 이메일당 24시간 10회 · IP당 1시간 20회 초과 | `429 RATE_LIMIT_EXCEEDED` + `Retry-After` |
+| SMTP 발송 실패 (코드·쿨다운을 되돌려 바로 다시 요청 가능) | `503 MAIL_DELIVERY_FAILED` |
+| 코드 불일치 | `400 EMAIL_VERIFICATION_CODE_MISMATCH` + `remainingAttempts` |
+| 5번째 불일치 (코드 삭제) | `429 EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED` |
+| 코드 만료·삭제·미발송 | `410 EMAIL_VERIFICATION_EXPIRED` |
+| 가입 시 토큰 없음·만료·다른 이메일 | `400 EMAIL_VERIFICATION_REQUIRED` |
+
+인증 상태는 Redis(`bidpatch:email-verification:*`, `bidpatch:email-verified:*`)에 보관하며, 키에는 이메일 SHA-256을 쓰고 코드와 토큰은 해시로만 저장합니다.
+
+### 메일 발송 설정
+
+`BIDPATCH_MAIL_ENABLED=false`(기본값)이면 SMTP 대신 메일 본문을 서버 로그(`LoggingEmailSender`)에 남깁니다. 로컬 반복 테스트와 CI는 이 모드를 사용합니다. 실제 발송은 아래 값을 Git에서 제외된 로컬 `application.properties` 또는 환경 변수로 설정합니다.
+
+| 환경 변수 | Gmail | Naver |
+| --- | --- | --- |
+| `BIDPATCH_MAIL_ENABLED` | `true` | `true` |
+| `BIDPATCH_MAIL_HOST` | `smtp.gmail.com` | `smtp.naver.com` |
+| `BIDPATCH_MAIL_PORT` | `587` | `465` |
+| `BIDPATCH_MAIL_STARTTLS` | `true` | `false` |
+| `BIDPATCH_MAIL_SSL` | `false` | `true` |
+| `BIDPATCH_MAIL_USERNAME` | Gmail 주소 | 네이버 메일 주소 |
+| `BIDPATCH_MAIL_PASSWORD` | 앱 비밀번호(2단계 인증 필요) | 네이버 메일 POP3/SMTP 사용 설정 후 비밀번호 또는 애플리케이션 비밀번호 |
+| `BIDPATCH_MAIL_FROM` | 로그인 계정과 같은 주소 | 로그인 계정과 같은 주소 |
+
+`BIDPATCH_MAIL_FROM_NAME`의 기본값은 `BidPatch`입니다. `prod` 프로필에서는 `BIDPATCH_MAIL_ENABLED=true`와 발신 주소가 없으면 기동하지 않습니다.
+
+`BIDPATCH_EMAIL_VERIFICATION_REQUIRED=false`로 두면 토큰 없이 가입하고 `email_verified_at`은 비워 둡니다. 비상 우회용이며 `prod`에서는 기동하지 않습니다.
+
+### 기존 계정 일괄 인증
+
+이메일 인증 도입 전 계정은 `email_verified_at`이 비어 있습니다. 새 버전으로 한 번 기동해 컬럼이 생긴 뒤 `src/main/resources/db/email-verification-backfill-v1.sql`을 한 번 실행합니다.
+
+```sh
+mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email-verification-backfill-v1.sql
+```
+
 ## 나라장터 공고 가져오기
 
 크롬 확장이 선택한 공고번호를 보내면 Spring은 조달청 OpenAPI에서 해당 번호의 최신 차수와 제출 마감일을 확인합니다. 추적할 수 있는 공고는 로그인한 사용자의 목록에 등록합니다. [조달청 입찰공고정보서비스](https://www.data.go.kr/data/15129394/openapi.do)

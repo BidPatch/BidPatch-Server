@@ -1,5 +1,6 @@
 package com.bidpatch.server.user;
 
+import com.bidpatch.server.mail.EmailSender;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.repository.UserRepository;
 import com.bidpatch.server.user.web.AuthCookieSupport;
@@ -8,19 +9,26 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import javax.sql.DataSource;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,6 +71,15 @@ class AccountApiTests {
 	@Autowired
 	PasswordEncoder passwordEncoder;
 
+	@Autowired
+	TransactionTemplate transactions;
+
+	@MockitoBean
+	EmailSender emailSender;
+
+	@Autowired
+	DataSource dataSource;
+
 	@Test
 	void authenticatesRefreshesAndRevokesTokensByAccount() throws Exception {
 		String email = UUID.randomUUID() + "@example.test";
@@ -78,9 +95,10 @@ class AccountApiTests {
 			assertThat(tooShort.statusCode()).isEqualTo(400);
 			assertThat(json.readTree(tooShort.body()).path("code").stringValue()).isEqualTo("INVALID_REQUEST");
 
+			String verificationToken = verificationToken(email);
 			HttpResponse<String> signup = send("/auth/signup", "POST", """
-					{"name":"테스트","email":" %s ","password":"%s"}
-					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null);
+					{"name":"테스트","email":" %s ","password":"%s","verificationToken":"%s"}
+					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password, verificationToken), null, null);
 			assertThat(signup.statusCode()).isEqualTo(201);
 			JsonNode signedUpUser = json.readTree(signup.body()).path("user");
 			String id = signedUpUser.path("id").stringValue();
@@ -88,6 +106,7 @@ class AccountApiTests {
 			redisKey = "bidpatch:auth:" + id;
 			assertThat(signedUpUser.path("name").stringValue()).isEqualTo("테스트");
 			assertThat(signedUpUser.path("email").stringValue()).isEqualTo(email);
+			assertThat(signedUpUser.path("emailVerifiedAt").stringValue()).isNotBlank();
 
 			HttpResponse<String> duplicate = send("/auth/signup", "POST",
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
@@ -163,6 +182,28 @@ class AccountApiTests {
 			}
 			jdbc.update("delete from users where email = ?", email);
 		}
+	}
+
+	@Test
+	void backfillMarksLegacyAccountsAsVerifiedWithoutChangingVerifiedOnes() {
+		Instant verifiedAt = Instant.parse("2026-12-01T00:00:00Z");
+		transactions.executeWithoutResult(status -> {
+			status.setRollbackOnly();
+			User legacy = userRepository.saveAndFlush(new User("기존", UUID.randomUUID() + "@example.test", "test-hash"));
+			User verified = userRepository.saveAndFlush(
+					new User("인증", UUID.randomUUID() + "@example.test", "test-hash", verifiedAt));
+
+			ResourceDatabasePopulator backfill = new ResourceDatabasePopulator(
+					new ClassPathResource("db/email-verification-backfill-v1.sql"));
+			backfill.execute(dataSource);
+
+			LocalDateTime legacyVerifiedAt = jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id = ?",
+					LocalDateTime.class, legacy.getId());
+			LocalDateTime keptVerifiedAt = jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id = ?",
+					LocalDateTime.class, verified.getId());
+			assertThat(legacyVerifiedAt).isNotNull();
+			assertThat(keptVerifiedAt).isEqualTo(LocalDateTime.ofInstant(verifiedAt, ZoneOffset.UTC));
+		});
 	}
 
 	@Test
@@ -289,6 +330,17 @@ class AccountApiTests {
 	private HttpResponse<String> sendWeb(String path, String method, String body, String token, String origin,
 			String cookie) throws Exception {
 		return send(path, method, body, token, origin, AuthCookieSupport.WEB_CLIENT_VALUE, cookie);
+	}
+
+	private String verificationToken(String email) throws Exception {
+		HttpResponse<String> requested = send("/auth/email-verifications", "POST",
+				"{\"email\":\"" + email + "\"}", null, null);
+		assertThat(requested.statusCode()).isEqualTo(202);
+		String code = EmailVerificationTestSupport.lastCodeSentTo(emailSender, email);
+		HttpResponse<String> verified = send("/auth/email-verifications/verify", "POST",
+				"{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}", null, null);
+		assertThat(verified.statusCode()).isEqualTo(200);
+		return json.readTree(verified.body()).path("verificationToken").stringValue();
 	}
 
 	private HttpResponse<String> me(String access) throws Exception {

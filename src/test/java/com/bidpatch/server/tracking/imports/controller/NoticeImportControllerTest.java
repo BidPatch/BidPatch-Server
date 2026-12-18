@@ -182,8 +182,8 @@ class NoticeImportControllerTest {
 
 	private static MockMvc mvc(NoticeImportService noticeImportService) {
 		UserService userService = mock(UserService.class);
-		when(userService.getUserSummary(17L)).thenReturn(new UserSummary("17", "테스터", "tester@example.com"));
-		when(userService.getUserSummary(23L)).thenReturn(new UserSummary("23", "다른사용자", "other@example.com"));
+		when(userService.getUserSummary(17L)).thenReturn(new UserSummary("17", "테스터", "tester@example.com", null));
+		when(userService.getUserSummary(23L)).thenReturn(new UserSummary("23", "다른사용자", "other@example.com", null));
 		when(userService.getUserSummary(99L)).thenThrow(UserException.authRequired());
 		return MockMvcBuilders.standaloneSetup(new NoticeImportController(noticeImportService))
 				.setCustomArgumentResolvers(new UserArgumentResolver(userService))

@@ -2,6 +2,7 @@ package com.bidpatch.server.tracking;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.bidpatch.server.mail.EmailSender;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notice.version.domain.NoticeAttachment;
@@ -12,6 +13,7 @@ import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportRepository;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
+import com.bidpatch.server.user.EmailVerificationTestSupport;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -34,6 +36,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -73,6 +76,9 @@ class TrackedNoticeApiTests {
 
 	@Autowired
 	JdbcTemplate jdbc;
+
+	@MockitoBean
+	EmailSender emailSender;
 
 	@Autowired
 	StringRedisTemplate redisTemplate;
@@ -432,8 +438,16 @@ class TrackedNoticeApiTests {
 	}
 
 	private Long signup(String email, String password) throws Exception {
+		assertThat(send("/auth/email-verifications", "POST", "{\"email\":\"" + email + "\"}", null, null)
+				.statusCode()).isEqualTo(202);
+		String code = EmailVerificationTestSupport.lastCodeSentTo(emailSender, email);
+		HttpResponse<String> verified = send("/auth/email-verifications/verify", "POST",
+				"{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}", null, null);
+		assertThat(verified.statusCode()).isEqualTo(200);
+		String verificationToken = json.readTree(verified.body()).path("verificationToken").stringValue();
 		HttpResponse<String> response = send("/auth/signup", "POST",
-				"{\"name\":\"테스트\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}", null, null);
+				"{\"name\":\"테스트\",\"email\":\"" + email + "\",\"password\":\"" + password
+						+ "\",\"verificationToken\":\"" + verificationToken + "\"}", null, null);
 		assertThat(response.statusCode()).isEqualTo(201);
 		return Long.valueOf(json.readTree(response.body()).path("user").path("id").stringValue());
 	}

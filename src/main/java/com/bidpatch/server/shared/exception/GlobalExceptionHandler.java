@@ -31,7 +31,12 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(UserException.class)
 	public ResponseEntity<ProblemDetail> handleUserException(UserException exception) {
-		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), exception.getRetryAfter());
+		ResponseEntity<ProblemDetail> response = problem(exception.getStatus(), exception.getCode(),
+				exception.getMessage(), exception.getRetryAfter());
+		if (exception.getRemainingAttempts() != null && response.getBody() != null) {
+			response.getBody().setProperty("remainingAttempts", exception.getRemainingAttempts());
+		}
+		return response;
 	}
 
 	@ExceptionHandler(NoticeImportException.class)
