@@ -49,6 +49,83 @@ public final class NotificationEmailTemplates {
 			String link
 	) {}
 
+	public record DeadlineItemLine(String title, String statusLabel, String submissionMethod, List<String> documents) {}
+
+	public record DeadlineLine(Instant dueAt, boolean bidDeadline, List<DeadlineItemLine> items) {}
+
+	public record DeadlineApproaching(
+			String noticeTitle,
+			String noticeNumber,
+			List<DeadlineLine> deadlines,
+			List<String> unsubmittedUnits,
+			int actionRequiredCount,
+			boolean submissionUnknown,
+			String link
+	) {}
+
+	public static RenderedEmail deadlineApproaching(DeadlineApproaching mail) {
+		List<DeadlineLine> deadlines = mail.deadlines() == null ? List.of() : mail.deadlines();
+		boolean includesBid = deadlines.stream().anyMatch(DeadlineLine::bidDeadline);
+		List<DeadlineItemLine> allItems = deadlines.stream().flatMap(line -> line.items().stream()).toList();
+		String subject;
+		if (includesBid || allItems.isEmpty()) {
+			subject = "[BidPatch] 입찰 마감 D-1 · " + shorten(mail.noticeTitle(), TITLE_LIMIT);
+		} else {
+			String first = shorten(allItems.get(0).title(), 20);
+			String label = allItems.size() == 1 ? first : first + " 등 " + allItems.size() + "건";
+			subject = "[BidPatch] 제출 기한 D-1 (" + label + ") · " + shorten(mail.noticeTitle(), TITLE_LIMIT);
+		}
+		StringBuilder text = new StringBuilder();
+		StringBuilder html = new StringBuilder();
+		String heading = "추적 중인 공고의 마감이 24시간 안으로 다가왔습니다.";
+		text.append(heading).append("\n\n");
+		html.append(open()).append(p(heading));
+		appendNotice(text, html, mail.noticeTitle(), mail.noticeNumber());
+		html.append("<ul style=\"padding-left:20px;margin:8px 0\">");
+		for (DeadlineLine line : deadlines) {
+			String due = formatDue(line.dueAt()) + (line.bidDeadline() ? " 입찰 마감" : " 제출 기한");
+			text.append("- ").append(due).append('\n');
+			html.append("<li><b>").append(escape(due)).append("</b>");
+			if (!line.items().isEmpty()) {
+				html.append("<ul style=\"padding-left:18px;margin:4px 0\">");
+			}
+			for (DeadlineItemLine item : line.items().stream().limit(MAX_ITEMS).toList()) {
+				StringBuilder entry = new StringBuilder(nullToEmpty(item.title()).strip());
+				entry.append(" [").append(item.statusLabel()).append(']');
+				if (!blank(item.submissionMethod())) {
+					entry.append(" · 제출 방법: ").append(item.submissionMethod().strip());
+				}
+				if (item.documents() != null && !item.documents().isEmpty()) {
+					entry.append(" · 필요 서류: ").append(String.join(", ", item.documents()));
+				}
+				text.append("  · ").append(entry).append('\n');
+				html.append("<li>").append(escape(entry.toString())).append("</li>");
+			}
+			if (!line.items().isEmpty()) {
+				html.append("</ul>");
+			}
+			html.append("</li>");
+		}
+		html.append("</ul>");
+		if (mail.unsubmittedUnits() != null && !mail.unsubmittedUnits().isEmpty()) {
+			String units = "아직 제출 완료로 표시하지 않은 제출 단위: " + String.join(", ", mail.unsubmittedUnits());
+			text.append('\n').append(units).append('\n');
+			html.append(p(units));
+		}
+		if (mail.actionRequiredCount() > 0) {
+			String action = "최근 서류 검토에서 보완 필요·미확인 항목 " + mail.actionRequiredCount() + "건이 남아 있습니다.";
+			text.append(action).append('\n');
+			html.append(p(action));
+		}
+		if (mail.submissionUnknown()) {
+			String unknown = "제출 여부를 아직 확인할 수 없어요. 나라장터에서 제출했다면 BidPatch에서 제출 완료로 표시해 주세요.";
+			text.append(unknown).append('\n');
+			html.append(p(unknown));
+		}
+		appendLink(text, html, "제출 현황 확인하기", mail.link());
+		return finish(subject, text, html);
+	}
+
 	public static RenderedEmail revisionReady(RevisionReady mail) {
 		String revision = blank(mail.officialRevision()) ? "" : "(" + mail.officialRevision().strip() + ")";
 		String subject = "[BidPatch] 정정공고" + revision + " 반영 · " + shorten(mail.noticeTitle(), TITLE_LIMIT);
@@ -123,7 +200,7 @@ public final class NotificationEmailTemplates {
 		return finish(subject, text, html);
 	}
 
-	static String formatDue(Instant instant) {
+	public static String formatDue(Instant instant) {
 		return DUE_FORMAT.format(instant);
 	}
 

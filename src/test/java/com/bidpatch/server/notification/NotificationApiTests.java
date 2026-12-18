@@ -61,6 +61,7 @@ import tools.jackson.databind.ObjectMapper;
 		"BIDPATCH_WEB_ORIGIN=https://bidpatch.test",
 		"bidpatch.analysis.poll-delay-ms=600000",
 		"bidpatch.revision-monitor.enabled=false",
+		"bidpatch.deadline-reminder.enabled=false",
 		"bidpatch.mail.outbox.enabled=false",
 		"bidpatch.web.base-url=https://app.bidpatch.test/"
 })

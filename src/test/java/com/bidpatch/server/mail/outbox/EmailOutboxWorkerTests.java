@@ -45,6 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 		"BIDPATCH_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 		"bidpatch.analysis.poll-delay-ms=600000",
 		"bidpatch.revision-monitor.enabled=false",
+		"bidpatch.deadline-reminder.enabled=false",
 		"bidpatch.mail.outbox.enabled=false"
 })
 class EmailOutboxWorkerTests {

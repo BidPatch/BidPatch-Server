@@ -69,7 +69,8 @@ import tools.jackson.databind.ObjectMapper;
 		"BIDPATCH_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 		"BIDPATCH_WEB_ORIGIN=https://bidpatch.test",
 		"bidpatch.analysis.poll-delay-ms=600000",
-		"bidpatch.revision-monitor.enabled=false"
+		"bidpatch.revision-monitor.enabled=false",
+		"bidpatch.deadline-reminder.enabled=false"
 })
 class NoticeChangeApiTests {
 
