@@ -8,19 +8,25 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import javax.sql.DataSource;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,6 +69,12 @@ class AccountApiTests {
 	@Autowired
 	PasswordEncoder passwordEncoder;
 
+	@Autowired
+	TransactionTemplate transactions;
+
+	@Autowired
+	DataSource dataSource;
+
 	@Test
 	void authenticatesRefreshesAndRevokesTokensByAccount() throws Exception {
 		String email = UUID.randomUUID() + "@example.test";
@@ -88,6 +100,8 @@ class AccountApiTests {
 			redisKey = "bidpatch:auth:" + id;
 			assertThat(signedUpUser.path("name").stringValue()).isEqualTo("테스트");
 			assertThat(signedUpUser.path("email").stringValue()).isEqualTo(email);
+			assertThat(signedUpUser.has("emailVerifiedAt")).isTrue();
+			assertThat(signedUpUser.path("emailVerifiedAt").isNull()).isTrue();
 
 			HttpResponse<String> duplicate = send("/auth/signup", "POST",
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
@@ -163,6 +177,28 @@ class AccountApiTests {
 			}
 			jdbc.update("delete from users where email = ?", email);
 		}
+	}
+
+	@Test
+	void backfillMarksLegacyAccountsAsVerifiedWithoutChangingVerifiedOnes() {
+		Instant verifiedAt = Instant.parse("2026-12-01T00:00:00Z");
+		transactions.executeWithoutResult(status -> {
+			status.setRollbackOnly();
+			User legacy = userRepository.saveAndFlush(new User("기존", UUID.randomUUID() + "@example.test", "test-hash"));
+			User verified = userRepository.saveAndFlush(
+					new User("인증", UUID.randomUUID() + "@example.test", "test-hash", verifiedAt));
+
+			ResourceDatabasePopulator backfill = new ResourceDatabasePopulator(
+					new ClassPathResource("db/email-verification-backfill-v1.sql"));
+			backfill.execute(dataSource);
+
+			LocalDateTime legacyVerifiedAt = jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id = ?",
+					LocalDateTime.class, legacy.getId());
+			LocalDateTime keptVerifiedAt = jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id = ?",
+					LocalDateTime.class, verified.getId());
+			assertThat(legacyVerifiedAt).isNotNull();
+			assertThat(keptVerifiedAt).isEqualTo(LocalDateTime.ofInstant(verifiedAt, ZoneOffset.UTC));
+		});
 	}
 
 	@Test

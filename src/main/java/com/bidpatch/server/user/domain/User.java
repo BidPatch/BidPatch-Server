@@ -11,6 +11,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.util.Objects;
 
 @Entity
@@ -34,9 +35,17 @@ public class User {
 	@Column(name = "password_hash", nullable = false, length = 255)
 	private String passwordHash;
 
+	@Column(name = "email_verified_at")
+	private Instant emailVerifiedAt;
+
 	public User(String name, String email, String passwordHash) {
+		this(name, email, passwordHash, null);
+	}
+
+	public User(String name, String email, String passwordHash, Instant emailVerifiedAt) {
 		this.name = Objects.requireNonNull(name, "name");
 		this.email = Objects.requireNonNull(email, "email");
 		this.passwordHash = Objects.requireNonNull(passwordHash, "passwordHash");
+		this.emailVerifiedAt = emailVerifiedAt;
 	}
 }
