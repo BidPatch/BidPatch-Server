@@ -1,11 +1,13 @@
 package com.bidpatch.server.notice.change.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -21,6 +23,7 @@ import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedAttachment;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
 import com.bidpatch.server.notice.repository.NoticeRepository;
+import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
@@ -197,6 +200,68 @@ class NoticeRevisionMonitorServiceTest {
 		assertThat(savedV2.getOfficialRevision()).isEqualTo("001");
 		verify(revisionAnalysisService).enqueueRevision(eq(v1), eq(savedV2), eq(NOW));
 		assertThat(notice.getLastContentVerifiedAt()).isEqualTo(NOW);
+	}
+
+	@Test
+	void refreshesTheVersionFingerprintWhenOnlyLookupFieldsChangeSoTheNextCheckSkipsDownloading() {
+		String changedMeta = "{\"bidNtceNo\":\"" + NUMBER + "\",\"bidNtceOrd\":\"000\",\"chgDt\":\"2026-12-17 09:00:00\"}";
+		G2bNoticeSnapshot touched = snapshot("000", changedMeta, Notice.Status.ACTIVE);
+		CollectedOriginals sameFiles = new CollectedOriginals(
+				"g2b/v1.pdf", NoticeOriginalCollector.metadataHash(changedMeta), "snap-v1", List.of());
+		when(noticeRepository.findById(10L)).thenReturn(Optional.of(notice));
+		when(noticeRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(notice));
+		when(noticeVersionRepository.findFirstByNotice_IdOrderByVersionNumberDesc(10L)).thenReturn(Optional.of(v1));
+		when(g2bNoticeClient.lookupLatest(NUMBER, Notice.ProcurementRoute.SERVICE, "000"))
+				.thenReturn(Optional.of(touched));
+		when(collector.collect(touched)).thenReturn(sameFiles);
+
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.CONTENT_VERIFIED_UNCHANGED);
+		assertThat(v1.getSourceMetadataHash()).isEqualTo(NoticeOriginalCollector.metadataHash(changedMeta));
+		assertThat(v1.getSnapshotHash()).isEqualTo("snap-v1");
+		assertThat(v1.getDocumentRef()).isEqualTo("g2b/v1.pdf");
+		verify(noticeVersionRepository, never()).save(any());
+
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.NO_CHANGE);
+		verify(collector, times(1)).collect(any());
+		verifyNoInteractions(revisionAnalysisService);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void savesANewVersionOfTheSameRevisionWhenAnAttachmentIsAdded() {
+		ReflectionTestUtils.setField(notice, "lastContentVerifiedAt", NOW.minus(Duration.ofDays(8)));
+		String metaJson = "{\"bidNtceNo\":\"" + NUMBER + "\",\"bidNtceOrd\":\"000\"}";
+		G2bNoticeSnapshot sameMeta = snapshot("000", metaJson, Notice.Status.ACTIVE);
+		CollectedOriginals moreFiles = new CollectedOriginals(
+				"g2b/v1.pdf",
+				NoticeOriginalCollector.metadataHash(metaJson),
+				"snap-v1-with-11th",
+				List.of(
+						new CollectedAttachment("입찰공고문.pdf", "https://www.g2b.go.kr/f/1", "g2b/v1.pdf",
+								"a".repeat(64), "공고서", 1),
+						new CollectedAttachment("첨부11.pdf", "https://www.g2b.go.kr/f/11", "g2b/11.pdf",
+								"b".repeat(64), "기타문서", 11)));
+		when(noticeRepository.findById(10L)).thenReturn(Optional.of(notice));
+		when(noticeRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(notice));
+		when(noticeVersionRepository.findFirstByNotice_IdOrderByVersionNumberDesc(10L)).thenReturn(Optional.of(v1));
+		when(g2bNoticeClient.lookupLatest(NUMBER, Notice.ProcurementRoute.SERVICE, "000"))
+				.thenReturn(Optional.of(sameMeta));
+		when(collector.collect(sameMeta)).thenReturn(moreFiles);
+		when(noticeVersionRepository.save(any(NoticeVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.NEW_VERSION_SAVED);
+
+		ArgumentCaptor<NoticeVersion> versionCaptor = ArgumentCaptor.forClass(NoticeVersion.class);
+		verify(noticeVersionRepository).save(versionCaptor.capture());
+		NoticeVersion savedV2 = versionCaptor.getValue();
+		assertThat(savedV2.getVersionNumber()).isEqualTo(2);
+		assertThat(savedV2.getOfficialRevision()).isEqualTo("000");
+		verify(revisionAnalysisService).enqueueRevision(eq(v1), eq(savedV2), eq(NOW));
+		ArgumentCaptor<List<NoticeAttachment>> attachmentsCaptor = ArgumentCaptor.forClass(List.class);
+		verify(noticeAttachmentRepository).saveAll(attachmentsCaptor.capture());
+		assertThat(attachmentsCaptor.getValue())
+				.extracting(NoticeAttachment::getDocumentKind, NoticeAttachment::getSourceSequence)
+				.containsExactly(tuple("공고서", 1), tuple("기타문서", 11));
 	}
 
 	@Test

@@ -273,8 +273,13 @@ public class NoticeRevisionMonitorService {
 		NoticeVersion current = noticeVersionRepository
 				.findFirstByNotice_IdOrderByVersionNumberDesc(notice.getId())
 				.orElse(null);
-		if (current != null && (supersedes(current.getOfficialRevision(), snapshot.officialRevision())
-				|| sameSnapshot(current, snapshot, originals))) {
+		if (current != null && supersedes(current.getOfficialRevision(), snapshot.officialRevision())) {
+			notice.recordContentVerified(now);
+			return CheckOutcome.CONTENT_VERIFIED_UNCHANGED;
+		}
+		if (current != null && sameSnapshot(current, snapshot, originals)) {
+			// Otherwise a field outside the files (such as chgDt) would trigger a full download every hour.
+			current.refreshSourceMetadataHash(originals.sourceMetadataHash());
 			notice.recordContentVerified(now);
 			return CheckOutcome.CONTENT_VERIFIED_UNCHANGED;
 		}

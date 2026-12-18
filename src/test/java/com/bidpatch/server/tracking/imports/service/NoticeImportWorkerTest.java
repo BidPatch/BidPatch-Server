@@ -124,7 +124,8 @@ class NoticeImportWorkerTest {
 			if (!iterator.hasNext()) return false;
 			NoticeAttachment file = iterator.next();
 			return file.getNoticeVersion() == version && file.getStorageKey().equals("notices/spec.pdf")
-					&& file.getContentSha256().equals("attachment-hash") && !iterator.hasNext();
+					&& file.getContentSha256().equals("attachment-hash") && file.getDocumentKind().equals("과업지시서")
+					&& file.getSourceSequence() == 2 && !iterator.hasNext();
 		}));
 	}
 
@@ -191,8 +192,11 @@ class NoticeImportWorkerTest {
 	void storesAnotherVersionOnlyWhenTheOriginalsOrOfficialRevisionChange() {
 		G2bNoticeSnapshot revision3 = snapshot("003", Notice.Status.ACTIVE);
 		register(1L, null, revision3, originals("original"));
-		register(2L, null, revision3, originals("original"));
+		register(2L, null, revision3, originals("original", "changed-metadata-hash"));
 		assertThat(latest.get(55L).getVersionNumber()).isEqualTo(1);
+		// Same files: the version keeps its originals but follows the latest lookup fingerprint.
+		assertThat(latest.get(55L).getSourceMetadataHash()).isEqualTo("changed-metadata-hash");
+		assertThat(latest.get(55L).getSnapshotHash()).isEqualTo("original");
 
 		register(3L, null, revision3, originals("new-attachment"));
 		assertThat(latest.get(55L).getVersionNumber()).isEqualTo(2);
@@ -356,7 +360,11 @@ class NoticeImportWorkerTest {
 	}
 
 	private static CollectedOriginals originals(String hash) {
-		return new CollectedOriginals("notices/body.pdf", "metadata-hash", hash, List.of(new CollectedAttachment(
+		return originals(hash, "metadata-hash");
+	}
+
+	private static CollectedOriginals originals(String hash, String metadataHash) {
+		return new CollectedOriginals("notices/body.pdf", metadataHash, hash, List.of(new CollectedAttachment(
 				"규격서.pdf", "https://www.g2b.go.kr/spec.pdf", "notices/spec.pdf", "attachment-hash", "과업지시서", 2)));
 	}
 

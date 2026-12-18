@@ -73,6 +73,10 @@ class NoticeImportCollectionService {
 
 		boolean ownsCollection = notice.isCollectingFor(job.getId());
 		if (reuse) {
+			if (!supersedes(current.getOfficialRevision(), snapshot.officialRevision())) {
+				// Same files as the latest version: keep its fingerprint in step with the hourly comparison.
+				current.refreshSourceMetadataHash(result.originals().sourceMetadataHash());
+			}
 			if (ownsCollection) {
 				notice.finishCollection(now);
 			}
