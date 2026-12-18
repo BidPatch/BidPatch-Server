@@ -1,10 +1,10 @@
 package com.bidpatch.server.mail.outbox;
 
-import com.bidpatch.server.mail.EmailMessage;
+import com.bidpatch.server.mail.RenderedEmail;
 import java.time.Instant;
 
 /**
- * 대기열에 넣을 메일. {@code message.to()}는 비워 두고 받는 사람은 {@code userId}로 정한다.
+ * 대기열에 넣을 메일. 받는 사람 주소는 넣을 때 {@code userId}의 이메일로 정한다.
  */
 public record EmailOutboxRequest(
 		Long userId,
@@ -23,7 +23,7 @@ public record EmailOutboxRequest(
 			Long notificationId,
 			String templateCode,
 			String dedupKey,
-			EmailMessage message,
+			RenderedEmail message,
 			Instant expiresAt
 	) {
 		return new EmailOutboxRequest(userId, trackedNoticeId, notificationId, templateCode, dedupKey,
