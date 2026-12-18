@@ -1,6 +1,7 @@
 package com.bidpatch.server.shared.exception;
 
 import com.bidpatch.server.notice.checklist.service.ChecklistException;
+import com.bidpatch.server.submission.completion.service.SubmissionStatusException;
 import com.bidpatch.server.submission.document.service.DocumentException;
 import com.bidpatch.server.submission.review.service.ReviewException;
 import com.bidpatch.server.tracking.imports.service.NoticeImportException;
@@ -53,6 +54,11 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(ReviewException.class)
 	public ResponseEntity<ProblemDetail> handleReviewException(ReviewException exception) {
+		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
+	}
+
+	@ExceptionHandler(SubmissionStatusException.class)
+	public ResponseEntity<ProblemDetail> handleSubmissionStatusException(SubmissionStatusException exception) {
 		return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), null);
 	}
 

@@ -79,3 +79,7 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 | `BIDPATCH_AGENT_SERVICE_TOKEN` | 빈 값 | FastAPI와 공유하는 내부 API Bearer 서비스 토큰 |
 
 두 환경 변수가 비어 있으면 분석 워커는 외부 호출을 수행하지 않습니다. 생성 상태와 완료된 요건은 `GET /api/v1/tracked-notices/{trackedNoticeId}/checklist`로, 서류 검토 상태·항목별 결과·이력은 `GET /api/v1/tracked-notices/{trackedNoticeId}/review-results`로 조회합니다. AI Agent 쪽 DB 입력 설정은 [Agent 읽기 뷰 설정](docs/agent-read-views.md)을 따릅니다.
+
+## 차수별 사용자 제출 완료 표시
+
+사용자가 나라장터에서 직접 제출한 뒤 BidPatch에 기록하는 표시 상태는 `submission_marks(tracked_notice_id, official_revision, unit_code)`에 저장됩니다. `GET /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses`로 선택한 공고 버전의 제출 단위와 표시 상태를 조회하고, `PUT /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses/{unitCode}`로 완료 표시(`markedSubmitted: true`) 또는 취소(`false`)를 기록합니다. 같은 공식 차수 내 스냅샷 버전이 바뀌어도 표시를 유지하며, 새 공식 차수가 생성되면 `제출 여부 미확인`으로 시작합니다.
