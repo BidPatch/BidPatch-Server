@@ -97,7 +97,7 @@ class NoticeRevisionMonitorServiceTest {
 		when(g2bNoticeClient.lookupLatest(NUMBER, Notice.ProcurementRoute.SERVICE, "000"))
 				.thenReturn(Optional.of(unchanged));
 
-		CheckOutcome outcome = service.checkNotice(10L, true);
+		CheckOutcome outcome = service.checkNotice(10L);
 
 		assertThat(outcome).isEqualTo(CheckOutcome.NO_CHANGE);
 		assertThat(notice.getLastStatusCheckedAt()).isEqualTo(NOW);
@@ -119,12 +119,45 @@ class NoticeRevisionMonitorServiceTest {
 				.thenReturn(Optional.of(sameMeta));
 		when(collector.collect(sameMeta)).thenReturn(sameOriginals);
 
-		CheckOutcome outcome = service.checkNotice(10L, true);
+		CheckOutcome outcome = service.checkNotice(10L);
 
 		assertThat(outcome).isEqualTo(CheckOutcome.CONTENT_VERIFIED_UNCHANGED);
 		assertThat(notice.getLastContentVerifiedAt()).isEqualTo(NOW);
 		verify(noticeVersionRepository, never()).save(any());
 		verifyNoInteractions(revisionAnalysisService);
+	}
+
+	@Test
+	void reverifiesUrgentNoticeContentAfter24HoursButSkipsWithin24Hours() {
+		String metaJson = "{\"bidNtceNo\":\"" + NUMBER + "\",\"bidNtceOrd\":\"000\"}";
+		NoticeVersion urgentV1 = new NoticeVersion(
+				notice, 1, "000", "등록공고", "마감임박 공고",
+				"조달청", "수요기관", NOW.minus(Duration.ofDays(2)), NOW.plus(Duration.ofHours(12)),
+				"https://www.g2b.go.kr/1", "g2b/v1.pdf",
+				NoticeOriginalCollector.metadataHash(metaJson), "snap-v1", NOW.minus(Duration.ofDays(2))
+		);
+		ReflectionTestUtils.setField(urgentV1, "id", 105L);
+		G2bNoticeSnapshot sameMeta = snapshot("000", metaJson, Notice.Status.ACTIVE);
+		CollectedOriginals sameOriginals = new CollectedOriginals(
+				"g2b/v1.pdf", NoticeOriginalCollector.metadataHash(metaJson), "snap-v1", List.of());
+
+		when(noticeRepository.findById(10L)).thenReturn(Optional.of(notice));
+		when(noticeRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(notice));
+		when(noticeVersionRepository.findFirstByNotice_IdOrderByVersionNumberDesc(10L))
+				.thenReturn(Optional.of(urgentV1));
+		when(g2bNoticeClient.lookupLatest(NUMBER, Notice.ProcurementRoute.SERVICE, "000"))
+				.thenReturn(Optional.of(sameMeta));
+		when(collector.collect(sameMeta)).thenReturn(sameOriginals);
+
+		// Verified 2h ago -> skip physical download even though deadline is within 24h
+		ReflectionTestUtils.setField(notice, "lastContentVerifiedAt", NOW.minus(Duration.ofHours(2)));
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.NO_CHANGE);
+		verify(collector, never()).collect(any());
+
+		// Verified 25h ago -> re-verify physical files
+		ReflectionTestUtils.setField(notice, "lastContentVerifiedAt", NOW.minus(Duration.ofHours(25)));
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.CONTENT_VERIFIED_UNCHANGED);
+		verify(collector).collect(sameMeta);
 	}
 
 	@Test
@@ -150,7 +183,7 @@ class NoticeRevisionMonitorServiceTest {
 			return saved;
 		});
 
-		CheckOutcome outcome = service.checkNotice(10L, false);
+		CheckOutcome outcome = service.checkNotice(10L);
 
 		assertThat(outcome).isEqualTo(CheckOutcome.NEW_VERSION_SAVED);
 		ArgumentCaptor<NoticeVersion> versionCaptor = ArgumentCaptor.forClass(NoticeVersion.class);
@@ -170,7 +203,7 @@ class NoticeRevisionMonitorServiceTest {
 		when(g2bNoticeClient.lookupLatest(NUMBER, Notice.ProcurementRoute.SERVICE, "000"))
 				.thenThrow(new G2bLookupException(G2bLookupException.Reason.UPSTREAM_UNAVAILABLE));
 
-		assertThat(service.checkNotice(10L, true)).isEqualTo(CheckOutcome.LOOKUP_FAILED);
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.LOOKUP_FAILED);
 		assertThat(notice.getStatus()).isEqualTo(Notice.Status.ACTIVE);
 		assertThat(notice.getLastStatusCheckedAt()).isEqualTo(previousCheckedAt);
 		assertThat(notice.getCollectionStatus()).isEqualTo(Notice.CollectionStatus.READY);
@@ -183,7 +216,7 @@ class NoticeRevisionMonitorServiceTest {
 		when(collector.collect(revised))
 				.thenThrow(new NoticeCollectionException("NOTICE_ORIGINAL_UNAVAILABLE", "down", true));
 
-		assertThat(service.checkNotice(10L, true)).isEqualTo(CheckOutcome.COLLECTION_FAILED);
+		assertThat(service.checkNotice(10L)).isEqualTo(CheckOutcome.COLLECTION_FAILED);
 		assertThat(notice.getCollectionStatus()).isEqualTo(Notice.CollectionStatus.READY);
 		verify(noticeVersionRepository, never()).save(any());
 	}

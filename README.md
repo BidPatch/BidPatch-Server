@@ -82,7 +82,7 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 
 ## 정정공고 정기 모니터링
 
-`NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`)를 매일 `08:30 KST`에 확인하고, 마감까지 24시간 이내인 공고는 매시간 메타데이터를 추가 확인합니다. 공식 차수·메타데이터 변경 또는 7일 주기·마감 임박 실물 검증에서 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
+`NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`) 전체를 매시간(`bidpatch.revision-monitor.cron`, 기본 `0 0 * * * *`, `Asia/Seoul`) 공고당 1회씩 확인합니다. 공식 차수·메타데이터 변경이 감지되거나 정기 실물 검증 주기(평소 7일 · 마감 24시간 이내 공고는 24시간)가 경과해 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
 
 ## 차수별 사용자 제출 완료 표시
 

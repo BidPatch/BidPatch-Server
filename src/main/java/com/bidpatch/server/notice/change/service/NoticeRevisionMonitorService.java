@@ -35,6 +35,7 @@ public class NoticeRevisionMonitorService {
 	private static final Logger log = LoggerFactory.getLogger(NoticeRevisionMonitorService.class);
 
 	static final Duration CONTENT_REVERIFY_INTERVAL = Duration.ofDays(7);
+	static final Duration URGENT_CONTENT_REVERIFY_INTERVAL = Duration.ofHours(24);
 	static final Duration URGENT_DEADLINE_WINDOW = Duration.ofHours(24);
 	static final List<Notice.Status> MONITORABLE_STATUSES = List.of(
 			Notice.Status.ACTIVE,
@@ -102,39 +103,22 @@ public class NoticeRevisionMonitorService {
 		this.enabled = enabled;
 	}
 
-	@Scheduled(cron = "${bidpatch.revision-monitor.daily-cron:0 30 8 * * *}", zone = "Asia/Seoul")
-	public void runDailyCheck() {
+	@Scheduled(cron = "${bidpatch.revision-monitor.cron:0 0 * * * *}", zone = "Asia/Seoul")
+	public void runHourlyCheck() {
 		if (!isActive()) {
 			return;
 		}
 		List<Long> noticeIds = noticeRepository.findMonitorableIds(MONITORABLE_STATUSES);
 		for (Long noticeId : noticeIds) {
 			try {
-				checkNotice(noticeId, true);
+				checkNotice(noticeId);
 			} catch (RuntimeException exception) {
 				log.warn("정기 정정공고 확인 중 오류가 발생했습니다 (noticeId={})", noticeId, exception);
 			}
 		}
 	}
 
-	@Scheduled(cron = "${bidpatch.revision-monitor.hourly-cron:0 0 * * * *}", zone = "Asia/Seoul")
-	public void runUrgentHourlyCheck() {
-		if (!isActive()) {
-			return;
-		}
-		Instant now = clock.instant();
-		List<Long> noticeIds = noticeRepository.findUrgentMonitorableIds(
-				MONITORABLE_STATUSES, now, now.plus(URGENT_DEADLINE_WINDOW));
-		for (Long noticeId : noticeIds) {
-			try {
-				checkNotice(noticeId, false);
-			} catch (RuntimeException exception) {
-				log.warn("마감 임박 공고 확인 중 오류가 발생했습니다 (noticeId={})", noticeId, exception);
-			}
-		}
-	}
-
-	public CheckOutcome checkNotice(Long noticeId, boolean dailyCheck) {
+	public CheckOutcome checkNotice(Long noticeId) {
 		if (!isActive()) {
 			return CheckOutcome.DISABLED;
 		}
@@ -160,7 +144,7 @@ public class NoticeRevisionMonitorService {
 		}
 
 		Instant now = clock.instant();
-		boolean needsDownload = needsOriginalDownload(currentState, snapshot, dailyCheck, now);
+		boolean needsDownload = needsOriginalDownload(currentState, snapshot, now);
 		if (!needsDownload) {
 			return transactionTemplate.execute(status -> updateStatusOnly(noticeId, snapshot, now));
 		}
@@ -211,7 +195,6 @@ public class NoticeRevisionMonitorService {
 	private boolean needsOriginalDownload(
 			MonitorSnapshot currentState,
 			G2bNoticeSnapshot snapshot,
-			boolean dailyCheck,
 			Instant now
 	) {
 		if (currentState.latestVersionId() == null) {
@@ -224,17 +207,15 @@ public class NoticeRevisionMonitorService {
 		if (!Objects.equals(currentState.sourceMetadataHash(), candidateMetadataHash)) {
 			return true;
 		}
-		if (!dailyCheck) {
-			return false;
-		}
-		if (currentState.lastContentVerifiedAt() == null
-				|| currentState.lastContentVerifiedAt().isBefore(now.minus(CONTENT_REVERIFY_INTERVAL))) {
+		if (currentState.lastContentVerifiedAt() == null) {
 			return true;
 		}
 		Instant deadline = currentState.bidDeadlineAt();
-		return deadline != null
+		boolean urgent = deadline != null
 				&& deadline.isAfter(now)
 				&& !deadline.isAfter(now.plus(URGENT_DEADLINE_WINDOW));
+		Duration verifyInterval = urgent ? URGENT_CONTENT_REVERIFY_INTERVAL : CONTENT_REVERIFY_INTERVAL;
+		return currentState.lastContentVerifiedAt().isBefore(now.minus(verifyInterval));
 	}
 
 	private CheckOutcome updateStatusOnly(Long noticeId, G2bNoticeSnapshot snapshot, Instant now) {

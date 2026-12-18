@@ -473,16 +473,11 @@ class NoticeChangeApiTests {
 			assertThat(v1Filter.statusCode()).isEqualTo(200);
 			assertThat(json.readTree(v1Filter.body()).path("items")).isEmpty();
 
-			// Verify monitorable & urgent queries in real MySQL
+			// Verify monitorable query in real MySQL
 			List<Notice.Status> activeStatuses = List.of(Notice.Status.ACTIVE, Notice.Status.UNKNOWN);
-			List<Long> dailyIds = noticeRepository.findMonitorableIds(activeStatuses);
-			assertThat(dailyIds).contains(urgentNotice.getId(), regularNotice.getId());
-			assertThat(dailyIds).doesNotContain(endedNotice.getId());
-
-			List<Long> urgentIds = noticeRepository.findUrgentMonitorableIds(
-					activeStatuses, now, now.plus(Duration.ofHours(24)));
-			assertThat(urgentIds).contains(urgentNotice.getId());
-			assertThat(urgentIds).doesNotContain(regularNotice.getId(), endedNotice.getId());
+			List<Long> monitorIds = noticeRepository.findMonitorableIds(activeStatuses);
+			assertThat(monitorIds).contains(urgentNotice.getId(), regularNotice.getId());
+			assertThat(monitorIds).doesNotContain(endedNotice.getId());
 		} finally {
 			cleanup(userIds, noticeIds);
 		}
