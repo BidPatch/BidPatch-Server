@@ -3,6 +3,7 @@ package com.bidpatch.server.user.service;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.dto.LoginRequest;
 import com.bidpatch.server.user.dto.LoginResponse;
+import com.bidpatch.server.user.dto.NotificationPreferencesRequest;
 import com.bidpatch.server.user.dto.RefreshTokenRequest;
 import com.bidpatch.server.user.dto.RefreshTokenResponse;
 import com.bidpatch.server.user.dto.SignupRequest;
@@ -24,6 +25,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -124,6 +126,16 @@ public class UserService {
 		} catch (AuthenticationServiceException ex) {
 			throw new UserException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "인증 서비스를 사용할 수 없습니다.");
 		}
+	}
+
+	@Transactional
+	public UserSummary updateNotificationPreferences(Long userId, NotificationPreferencesRequest request) {
+		if (request == null || request.emailNotificationsEnabled() == null) {
+			throw UserException.invalidRequest();
+		}
+		User user = userRepository.findById(userId).orElseThrow(UserException::authRequired);
+		user.updateEmailNotifications(request.emailNotificationsEnabled());
+		return UserSummary.from(user);
 	}
 
 	public UserSummary getUserSummary(Long userId) {

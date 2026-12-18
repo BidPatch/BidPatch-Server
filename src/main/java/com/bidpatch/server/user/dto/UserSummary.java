@@ -5,9 +5,16 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
 
-public record UserSummary(String id, String name, String email, Instant emailVerifiedAt) {
+public record UserSummary(
+		String id,
+		String name,
+		String email,
+		Instant emailVerifiedAt,
+		boolean emailNotificationsEnabled
+) {
 	public static UserSummary from(User user) {
-		return new UserSummary(user.getId().toString(), user.getName(), user.getEmail(), user.getEmailVerifiedAt());
+		return new UserSummary(user.getId().toString(), user.getName(), user.getEmail(), user.getEmailVerifiedAt(),
+				user.isEmailNotificationsEnabled());
 	}
 
 	@JsonIgnore
