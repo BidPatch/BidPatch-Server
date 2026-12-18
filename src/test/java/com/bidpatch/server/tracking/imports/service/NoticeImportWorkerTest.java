@@ -1,5 +1,6 @@
 package com.bidpatch.server.tracking.imports.service;
 
+import com.bidpatch.server.notice.change.service.RevisionAnalysisService;
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.g2b.G2bLookupException;
@@ -53,6 +54,7 @@ class NoticeImportWorkerTest {
 	private final NoticeVersionRepository versions = mock(NoticeVersionRepository.class);
 	private final NoticeAttachmentRepository attachments = mock(NoticeAttachmentRepository.class);
 	private final ChecklistAnalysisService checklistAnalysisService = mock(ChecklistAnalysisService.class);
+	private final RevisionAnalysisService revisionAnalysisService = mock(RevisionAnalysisService.class);
 	private final TrackedNoticeRepository tracked = mock(TrackedNoticeRepository.class);
 	private final G2bNoticeClient client = mock(G2bNoticeClient.class);
 	private final NoticeOriginalCollector collector = mock(NoticeOriginalCollector.class);
@@ -337,7 +339,7 @@ class NoticeImportWorkerTest {
 		when(manager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
 		NoticeImportTrackingService trackingService = new NoticeImportTrackingService(notices, tracked);
 		NoticeImportCollectionService collectionService = new NoticeImportCollectionService(
-				notices, versions, attachments, checklistAnalysisService);
+				notices, versions, attachments, checklistAnalysisService, revisionAnalysisService);
 		return new NoticeImportWorker(imports, items, trackingService, collectionService, client, collector, manager);
 	}
 
