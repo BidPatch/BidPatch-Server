@@ -42,8 +42,9 @@ class NotificationTypeConstraintMigrationTests {
 
 	@Test
 	void replacesStaleTypeCheckAndIsIdempotent() {
-		migration.migrate();
-		jdbc.execute("alter table notifications drop check " + NotificationTypeConstraintMigration.CONSTRAINT_NAME);
+		for (String name : typeCheckNames()) {
+			jdbc.execute("alter table notifications drop check `" + name + "`");
+		}
 		jdbc.execute("alter table notifications add constraint notifications_chk_legacy "
 				+ "check (`type` in ('CHECKLIST_READY','CHECKLIST_FAILED','REVISION_READY','REVISION_FAILED',"
 				+ "'REVIEW_READY','AUTO_REVIEW_READY','AUTO_REVIEW_ACTION_REQUIRED','REVIEW_FAILED','COLLECTION_FAILED'))");
@@ -51,18 +52,21 @@ class NotificationTypeConstraintMigrationTests {
 		assertThat(migration.migrate()).isTrue();
 		assertThat(migration.migrate()).isFalse();
 
-		List<String> names = jdbc.queryForList("""
+		assertThat(typeCheckNames()).containsExactly(NotificationTypeConstraintMigration.CONSTRAINT_NAME);
+		String clause = jdbc.queryForObject(
+				"select check_clause from information_schema.check_constraints "
+						+ "where constraint_schema = database() and constraint_name = ?",
+				String.class, NotificationTypeConstraintMigration.CONSTRAINT_NAME);
+		assertThat(clause).contains("DEADLINE_APPROACHING", "COLLECTION_FAILED");
+	}
+
+	private List<String> typeCheckNames() {
+		return jdbc.queryForList("""
 				select cc.constraint_name from information_schema.table_constraints tc
 				join information_schema.check_constraints cc
 					on cc.constraint_schema = tc.constraint_schema and cc.constraint_name = tc.constraint_name
 				where tc.table_schema = database() and tc.table_name = 'notifications'
 					and cc.check_clause like '%`type`%'
 				""", String.class);
-		assertThat(names).containsExactly(NotificationTypeConstraintMigration.CONSTRAINT_NAME);
-		String clause = jdbc.queryForObject(
-				"select check_clause from information_schema.check_constraints "
-						+ "where constraint_schema = database() and constraint_name = ?",
-				String.class, NotificationTypeConstraintMigration.CONSTRAINT_NAME);
-		assertThat(clause).contains("DEADLINE_APPROACHING", "COLLECTION_FAILED");
 	}
 }
