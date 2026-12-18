@@ -87,3 +87,12 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 ## 차수별 사용자 제출 완료 표시
 
 사용자가 나라장터에서 직접 제출한 뒤 BidPatch에 기록하는 표시 상태는 `submission_marks(tracked_notice_id, official_revision, unit_code)`에 저장됩니다. `GET /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses`로 선택한 공고 버전의 제출 단위와 표시 상태를 조회하고, `PUT /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses/{unitCode}`로 완료 표시(`markedSubmitted: true`) 또는 취소(`false`)를 기록합니다. 같은 공식 차수 내 스냅샷 버전이 바뀌어도 표시를 유지하며, 새 공식 차수가 생성되면 `제출 여부 미확인`으로 시작합니다.
+
+## 인앱 알림
+
+체크리스트 생성 완료·실패, 정정공고 반영·실패, 수동·정정 자동 서류 검토 완료·보완 필요·실패, 최초 원문 수집 실패가 확정되면 커밋 직후 `notifications` 테이블에 사용자별 알림이 멱등 키(`dedup_key`) 기준으로 저장됩니다.
+
+- `GET /api/v1/notifications` (`?unreadOnly=`, `?limit=`, `?cursor=`): 최신순 커서 페이징 목록과 `unreadCount` 조회
+- `GET /api/v1/notifications/unread-count`: 미읽음 개수와 최신 알림 ID(`latestNotificationId`) 경량 폴링 조회
+- `PATCH /api/v1/notifications/{notificationId}/read`: 단건 읽음 처리 (멱등)
+- `POST /api/v1/notifications/read-all`: 내 미읽음 알림 전체 읽음 처리

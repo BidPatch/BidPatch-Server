@@ -69,4 +69,6 @@ public interface TrackedNoticeRepository extends JpaRepository<TrackedNotice, Lo
 
 	@Query("select t.id from TrackedNotice t where t.noticeId = :noticeId and t.untrackedAt is null order by t.id asc")
 	List<Long> findActiveIdsByNoticeId(@Param("noticeId") Long noticeId);
+
+	List<TrackedNotice> findByNoticeIdAndUntrackedAtIsNullOrderByIdAsc(Long noticeId);
 }

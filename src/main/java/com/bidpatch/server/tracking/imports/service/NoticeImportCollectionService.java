@@ -35,11 +35,15 @@ class NoticeImportCollectionService {
 	private final ChecklistAnalysisService checklistAnalysisService;
 	private final RevisionAnalysisService revisionAnalysisService;
 
-	void failPendingCollection(NoticeImport job, NoticeImportItem item, FailureDetails failure) {
+	Long failPendingCollection(NoticeImport job, NoticeImportItem item, FailureDetails failure) {
 		// A reclaimed job may have started collection before the latest lookup failed.
-		noticeRepository.findByNumberForUpdate(item.getNoticeNumber())
+		return noticeRepository.findByNumberForUpdate(item.getNoticeNumber())
 				.filter(notice -> notice.isCollectingFor(job.getId()))
-				.ifPresent(notice -> notice.failCollection(failure));
+				.map(notice -> {
+					notice.failCollection(failure);
+					return notice.getId();
+				})
+				.orElse(null);
 	}
 
 	boolean startCollection(NoticeImport job, NoticeImportItem item, Notice notice,
@@ -60,7 +64,7 @@ class NoticeImportCollectionService {
 		return true;
 	}
 
-	void completeCollection(NoticeImport job, NoticeImportItem item, G2bNoticeSnapshot snapshot, CollectionResult result) {
+	Long completeCollection(NoticeImport job, NoticeImportItem item, G2bNoticeSnapshot snapshot, CollectionResult result) {
 		Notice notice = noticeRepository.findByNumberForUpdate(snapshot.noticeNumber()).orElseThrow();
 		NoticeVersion current = latestVersion(notice);
 		Instant now = Instant.now();
@@ -73,16 +77,20 @@ class NoticeImportCollectionService {
 				notice.finishCollection(now);
 			}
 			finishItem(job, item, current, null, now);
+			return null;
 		} else if (!ownsCollection) {
 			// Another import owns the notice. Only this import's item may change.
 			finishItem(job, item, null, Objects.requireNonNullElse(result.failure(), SUPERSEDED), now);
+			return null;
 		} else if (result.failure() != null) {
 			notice.failCollection(result.failure());
 			finishItem(job, item, null, result.failure(), now);
+			return notice.getId();
 		} else {
 			NoticeVersion savedVersion = saveVersion(notice, current, snapshot, result.originals(), now);
 			notice.finishCollection(now);
 			finishItem(job, item, savedVersion, null, now);
+			return null;
 		}
 	}
 

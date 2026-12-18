@@ -130,7 +130,8 @@ public class ReviewAnalysisService {
 		if (!checklistItemRepository.existsByChecklist_Id(checklist.getId())) {
 			throw ReviewException.checklistNotReady("검토할 체크리스트 항목이 없습니다.");
 		}
-		return enqueueForChecklist(trackedNoticeId, checklist, latest.getId(), clock.instant(), true);
+		return enqueueForChecklist(
+				trackedNoticeId, checklist, latest.getId(), clock.instant(), true, Review.TriggerSource.MANUAL);
 	}
 
 	@Transactional
@@ -156,7 +157,8 @@ public class ReviewAnalysisService {
 				readyChecklist,
 				readyChecklist.getNoticeVersion().getId(),
 				now,
-				false
+				false,
+				Review.TriggerSource.AUTO_REVISION
 		);
 		return Optional.ofNullable(outcome);
 	}
@@ -186,7 +188,8 @@ public class ReviewAnalysisService {
 				readyChecklist,
 				readyChecklist.getNoticeVersion().getId(),
 				now,
-				false
+				false,
+				Review.TriggerSource.AUTO_REVISION
 		);
 		return Optional.ofNullable(outcome);
 	}
@@ -298,7 +301,8 @@ public class ReviewAnalysisService {
 			Checklist checklist,
 			Long noticeVersionId,
 			Instant now,
-			boolean requireDocuments
+			boolean requireDocuments,
+			Review.TriggerSource triggerSource
 	) {
 		List<Document> currentDocuments = documentRepository.findCurrentDocumentsOrderByIdAsc(trackedNoticeId);
 		if (currentDocuments.isEmpty()) {
@@ -331,6 +335,7 @@ public class ReviewAnalysisService {
 					.findFirstByReviewIdOrderByAttemptNumberDesc(locked.getId())
 					.map(attempt -> attempt.getAttemptNumber() + 1)
 					.orElse(1);
+			locked.updateTriggerSource(triggerSource);
 			locked.requeue(now);
 			AnalysisAttempt retryAttempt = AnalysisAttempt.queuedForReview(
 					locked.getId(),
@@ -344,7 +349,7 @@ public class ReviewAnalysisService {
 		}
 
 		Review savedReview = reviewRepository.saveAndFlush(
-				Review.queued(trackedNoticeId, checklist.getId(), hash, now));
+				Review.queued(trackedNoticeId, checklist.getId(), hash, triggerSource, now));
 		List<ReviewDocument> pinned = new ArrayList<>(currentDocuments.size());
 		for (Document document : currentDocuments) {
 			pinned.add(new ReviewDocument(savedReview, document.getId()));
