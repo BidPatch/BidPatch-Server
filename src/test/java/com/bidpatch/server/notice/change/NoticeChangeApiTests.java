@@ -624,6 +624,7 @@ class NoticeChangeApiTests {
 					delete from documents
 					where tracked_notice_id in (select id from tracked_notices where user_id = ?)
 					""", userId);
+			jdbc.update("delete from notifications where user_id = ?", userId);
 			jdbc.update("delete from tracked_notices where user_id = ?", userId);
 		}
 		for (Long noticeId : noticeIds) {

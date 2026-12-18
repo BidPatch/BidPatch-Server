@@ -1,0 +1,94 @@
+package com.bidpatch.server.notification.service;
+
+import com.bidpatch.server.notification.domain.Notification;
+import com.bidpatch.server.notification.dto.MarkAllReadResponse;
+import com.bidpatch.server.notification.dto.NotificationPageResponse;
+import com.bidpatch.server.notification.dto.NotificationResponse;
+import com.bidpatch.server.notification.dto.UnreadCountResponse;
+import com.bidpatch.server.notification.repository.NotificationRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class NotificationService {
+
+	private static final int DEFAULT_LIMIT = 20;
+	private static final int MAX_LIMIT = 100;
+
+	private final NotificationRepository notificationRepository;
+	private final Clock clock;
+
+	@Autowired
+	public NotificationService(NotificationRepository notificationRepository) {
+		this(notificationRepository, Clock.systemUTC());
+	}
+
+	NotificationService(NotificationRepository notificationRepository, Clock clock) {
+		this.notificationRepository = notificationRepository;
+		this.clock = clock;
+	}
+
+	@Transactional(readOnly = true)
+	public NotificationPageResponse getNotifications(
+			Long userId,
+			Boolean unreadOnly,
+			Integer limit,
+			Long cursor
+	) {
+		int pageSize = limit == null ? DEFAULT_LIMIT : limit;
+		if (pageSize < 1 || pageSize > MAX_LIMIT) {
+			throw NotificationException.invalidRequest("limit은 1 이상 100 이하여야 합니다.");
+		}
+		if (cursor != null && cursor <= 0) {
+			throw NotificationException.invalidRequest("cursor 값이 올바르지 않습니다.");
+		}
+
+		boolean onlyUnread = Boolean.TRUE.equals(unreadOnly);
+		List<Notification> fetched = notificationRepository.findPageByUserId(
+				userId, onlyUnread, cursor, PageRequest.of(0, pageSize + 1));
+
+		boolean hasMore = fetched.size() > pageSize;
+		int count = hasMore ? pageSize : fetched.size();
+		List<NotificationResponse> items = new ArrayList<>(count);
+		for (int index = 0; index < count; index++) {
+			items.add(NotificationResponse.from(fetched.get(index)));
+		}
+		String nextCursor = hasMore ? String.valueOf(fetched.get(pageSize - 1).getId()) : null;
+		long unreadCount = notificationRepository.countByUserIdAndReadAtIsNull(userId);
+		return new NotificationPageResponse(items, unreadCount, nextCursor);
+	}
+
+	@Transactional(readOnly = true)
+	public UnreadCountResponse getUnreadCount(Long userId) {
+		long unreadCount = notificationRepository.countByUserIdAndReadAtIsNull(userId);
+		String latestId = notificationRepository.findLatestIdByUserId(userId)
+				.map(String::valueOf)
+				.orElse(null);
+		return new UnreadCountResponse(unreadCount, latestId);
+	}
+
+	@Transactional
+	public NotificationResponse markRead(Long userId, Long notificationId) {
+		if (notificationId == null || notificationId <= 0) {
+			throw NotificationException.invalidRequest("notificationId 값이 올바르지 않습니다.");
+		}
+		Notification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
+				.orElseThrow(NotificationException::notFound);
+		notification.markRead(clock.instant());
+		return NotificationResponse.from(notification);
+	}
+
+	@Transactional
+	public MarkAllReadResponse markAllRead(Long userId) {
+		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+		int updatedCount = notificationRepository.markAllReadByUserId(userId, now);
+		return new MarkAllReadResponse(updatedCount, now);
+	}
+}

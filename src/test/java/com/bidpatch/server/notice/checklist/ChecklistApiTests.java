@@ -390,6 +390,7 @@ class ChecklistApiTests {
 	private void cleanup(List<Long> noticeIds, List<Long> userIds) {
 		for (Long userId : userIds) {
 			redisTemplate.delete("bidpatch:auth:" + userId);
+			jdbc.update("delete from notifications where user_id = ?", userId);
 			jdbc.update("delete from tracked_notices where user_id = ?", userId);
 		}
 		for (Long noticeId : noticeIds) {
