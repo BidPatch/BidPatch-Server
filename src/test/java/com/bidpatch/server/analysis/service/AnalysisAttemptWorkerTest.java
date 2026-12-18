@@ -29,10 +29,13 @@ import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisValidationException;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
+import com.bidpatch.server.notification.service.NotificationDispatchService;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import com.bidpatch.server.submission.review.domain.Review;
+import com.bidpatch.server.submission.review.dto.StartReviewResponse;
 import com.bidpatch.server.submission.review.repository.ReviewRepository;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
+import com.bidpatch.server.submission.review.service.ReviewAnalysisService.StartReviewOutcome;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisValidationException;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.time.Clock;
@@ -41,6 +44,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -62,6 +66,7 @@ class AnalysisAttemptWorkerTest {
 	private final ReviewRepository reviewRepository = mock(ReviewRepository.class);
 	private final ReviewAnalysisService reviewAnalysisService = mock(ReviewAnalysisService.class);
 	private final TrackedNoticeRepository trackedNoticeRepository = mock(TrackedNoticeRepository.class);
+	private final NotificationDispatchService notificationDispatchService = mock(NotificationDispatchService.class);
 	private final FastApiAnalysisClient client = mock(FastApiAnalysisClient.class);
 	private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
 	private final JsonMapper mapper = JsonMapper.builder().build();
@@ -85,6 +90,7 @@ class AnalysisAttemptWorkerTest {
 				reviewRepository,
 				reviewAnalysisService,
 				trackedNoticeRepository,
+				notificationDispatchService,
 				client,
 				txManager,
 				Clock.fixed(NOW, ZoneOffset.UTC)
@@ -361,6 +367,11 @@ class AnalysisAttemptWorkerTest {
 				.thenReturn(new AnalysisStatusResponse("ana_chg_01", "REVISION", "SUCCEEDED", resultNode, null));
 		when(client.parseRevisionResult(resultNode)).thenReturn(parsed);
 		when(trackedNoticeRepository.findActiveIdsByNoticeId(1L)).thenReturn(List.of(201L, 202L));
+		when(reviewAnalysisService.enqueueReviewIfDocumentsExist(201L, 502L, NOW))
+				.thenReturn(Optional.of(new StartReviewOutcome(
+						new StartReviewResponse("801", "102", "502", Review.Status.QUEUED), false)));
+		when(reviewAnalysisService.enqueueReviewIfDocumentsExist(202L, 502L, NOW))
+				.thenReturn(Optional.empty());
 
 		worker.processNext();
 
@@ -368,6 +379,8 @@ class AnalysisAttemptWorkerTest {
 		assertThat(attempt.getStatus()).isEqualTo(AnalysisAttempt.Status.SUCCEEDED);
 		verify(reviewAnalysisService).enqueueReviewIfDocumentsExist(201L, 502L, NOW);
 		verify(reviewAnalysisService).enqueueReviewIfDocumentsExist(202L, 502L, NOW);
+		verify(notificationDispatchService).notifyRevisionReady(
+				1L, 102L, 601L, "001", "공고 정정", 0, 0, Set.of(201L), NOW);
 	}
 
 	@Test
@@ -391,6 +404,7 @@ class AnalysisAttemptWorkerTest {
 		assertThat(noticeChange.getFailure().code()).isEqualTo("ANALYSIS_RESULT_INVALID");
 		assertThat(v2Checklist.getFailure().code()).isEqualTo("ANALYSIS_RESULT_INVALID");
 		verify(reviewAnalysisService, never()).enqueueReviewIfDocumentsExist(any(), any(Long.class), any());
+		verify(notificationDispatchService).notifyRevisionFailed(1L, 102L, 601L, 1, "공고 정정", "정정 근거 불일치", NOW);
 	}
 
 	private void stubRevisionClaim(AnalysisAttempt attempt) {

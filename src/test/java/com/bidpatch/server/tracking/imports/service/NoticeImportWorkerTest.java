@@ -15,6 +15,7 @@ import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.notification.service.NotificationDispatchService;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
@@ -58,6 +59,7 @@ class NoticeImportWorkerTest {
 	private final TrackedNoticeRepository tracked = mock(TrackedNoticeRepository.class);
 	private final G2bNoticeClient client = mock(G2bNoticeClient.class);
 	private final NoticeOriginalCollector collector = mock(NoticeOriginalCollector.class);
+	private final NotificationDispatchService notificationDispatchService = mock(NotificationDispatchService.class);
 	private final Map<String, Notice> savedNotices = new HashMap<>();
 	private final Map<Long, NoticeVersion> latest = new HashMap<>();
 	private final Map<Long, TrackedNotice> trackedNotices = new HashMap<>();
@@ -340,7 +342,8 @@ class NoticeImportWorkerTest {
 		NoticeImportTrackingService trackingService = new NoticeImportTrackingService(notices, tracked);
 		NoticeImportCollectionService collectionService = new NoticeImportCollectionService(
 				notices, versions, attachments, checklistAnalysisService, revisionAnalysisService);
-		return new NoticeImportWorker(imports, items, trackingService, collectionService, client, collector, manager);
+		return new NoticeImportWorker(imports, items, trackingService, collectionService,
+				client, collector, notificationDispatchService, manager);
 	}
 
 	private void register(long id, String observedRevision, G2bNoticeSnapshot snapshot, CollectedOriginals originals) {

@@ -13,11 +13,13 @@ import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.notification.service.NotificationDispatchService;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import java.math.BigInteger;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
@@ -49,6 +51,7 @@ public class NoticeRevisionMonitorService {
 	private final NoticeOriginalCollector noticeOriginalCollector;
 	private final ChecklistAnalysisService checklistAnalysisService;
 	private final RevisionAnalysisService revisionAnalysisService;
+	private final NotificationDispatchService notificationDispatchService;
 	private final TransactionTemplate transactionTemplate;
 	private final Clock clock;
 	private final boolean enabled;
@@ -62,6 +65,7 @@ public class NoticeRevisionMonitorService {
 			NoticeOriginalCollector noticeOriginalCollector,
 			ChecklistAnalysisService checklistAnalysisService,
 			RevisionAnalysisService revisionAnalysisService,
+			NotificationDispatchService notificationDispatchService,
 			PlatformTransactionManager transactionManager,
 			@Value("${bidpatch.revision-monitor.enabled:true}") boolean enabled
 	) {
@@ -73,6 +77,7 @@ public class NoticeRevisionMonitorService {
 				noticeOriginalCollector,
 				checklistAnalysisService,
 				revisionAnalysisService,
+				notificationDispatchService,
 				transactionManager,
 				Clock.systemUTC(),
 				enabled
@@ -87,6 +92,7 @@ public class NoticeRevisionMonitorService {
 			NoticeOriginalCollector noticeOriginalCollector,
 			ChecklistAnalysisService checklistAnalysisService,
 			RevisionAnalysisService revisionAnalysisService,
+			NotificationDispatchService notificationDispatchService,
 			PlatformTransactionManager transactionManager,
 			Clock clock,
 			boolean enabled
@@ -98,6 +104,7 @@ public class NoticeRevisionMonitorService {
 		this.noticeOriginalCollector = noticeOriginalCollector;
 		this.checklistAnalysisService = checklistAnalysisService;
 		this.revisionAnalysisService = revisionAnalysisService;
+		this.notificationDispatchService = notificationDispatchService;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.clock = clock;
 		this.enabled = enabled;
@@ -158,7 +165,16 @@ public class NoticeRevisionMonitorService {
 			if (currentState.latestVersionId() == null) {
 				FailureDetails failure = new FailureDetails(
 						exception.code(), exception.getMessage(), exception.retryable());
-				transactionTemplate.executeWithoutResult(status -> failInitialCollection(noticeId, failure));
+				Boolean markedFailed = transactionTemplate.execute(status -> failInitialCollection(noticeId, failure));
+				if (Boolean.TRUE.equals(markedFailed)) {
+					notificationDispatchService.notifyCollectionFailed(
+							noticeId,
+							currentState.noticeNumber(),
+							"monitor-" + now.truncatedTo(ChronoUnit.HOURS),
+							failure.detail(),
+							now
+					);
+				}
 			}
 			return CheckOutcome.COLLECTION_FAILED;
 		}
@@ -227,17 +243,19 @@ public class NoticeRevisionMonitorService {
 		return snapshot.ended() ? CheckOutcome.MARKED_ENDED : CheckOutcome.NO_CHANGE;
 	}
 
-	private void failInitialCollection(Long noticeId, FailureDetails failure) {
+	private boolean failInitialCollection(Long noticeId, FailureDetails failure) {
 		Notice notice = noticeRepository.findByIdForUpdate(noticeId).orElse(null);
 		if (notice == null || notice.getCollectionStatus() == Notice.CollectionStatus.RUNNING) {
-			return;
+			return false;
 		}
 		boolean hasVersion = noticeVersionRepository
 				.findFirstByNotice_IdOrderByVersionNumberDesc(notice.getId())
 				.isPresent();
 		if (!hasVersion) {
 			notice.failCollection(failure);
+			return true;
 		}
+		return false;
 	}
 
 	private CheckOutcome persistCheckedSnapshot(

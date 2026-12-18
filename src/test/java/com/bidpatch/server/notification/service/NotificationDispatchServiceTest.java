@@ -1,0 +1,130 @@
+package com.bidpatch.server.notification.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.bidpatch.server.notification.domain.Notification;
+import com.bidpatch.server.notification.domain.NotificationTargetTab;
+import com.bidpatch.server.notification.domain.NotificationType;
+import com.bidpatch.server.notification.repository.NotificationRepository;
+import com.bidpatch.server.submission.review.domain.Review;
+import com.bidpatch.server.submission.review.domain.ReviewItem;
+import com.bidpatch.server.submission.review.repository.ReviewItemRepository;
+import com.bidpatch.server.tracking.domain.TrackedNotice;
+import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+
+class NotificationDispatchServiceTest {
+
+	private static final Instant NOW = Instant.parse("2026-12-18T06:00:00Z");
+
+	private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
+	private final TrackedNoticeRepository trackedNoticeRepository = mock(TrackedNoticeRepository.class);
+	private final ReviewItemRepository reviewItemRepository = mock(ReviewItemRepository.class);
+	private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+
+	private NotificationDispatchService service;
+
+	@BeforeEach
+	void setUp() {
+		when(txManager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
+		service = new NotificationDispatchService(
+				notificationRepository, trackedNoticeRepository, reviewItemRepository, txManager);
+	}
+
+	@Test
+	void notifiesActiveTrackersOnRevisionReadyAndMarksAutoReviewForUsersWithDocs() {
+		TrackedNotice tracker1 = tracked(101L, 10L, 1L, null);
+		TrackedNotice tracker2 = tracked(102L, 20L, 1L, null);
+		when(trackedNoticeRepository.findByNoticeIdAndUntrackedAtIsNullOrderByIdAsc(1L))
+				.thenReturn(List.of(tracker1, tracker2));
+
+		service.notifyRevisionReady(1L, 52L, 701L, "001", "네트워크 유지관리", 2, 30, Set.of(101L), NOW);
+
+		ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+		verify(notificationRepository, times(2)).saveAndFlush(captor.capture());
+		List<Notification> saved = captor.getAllValues();
+		assertThat(saved.get(0).getUserId()).isEqualTo(10L);
+		assertThat(saved.get(0).getType()).isEqualTo(NotificationType.REVISION_READY);
+		assertThat(saved.get(0).getTitle()).isEqualTo("정정공고(001)가 반영되었습니다");
+		assertThat(saved.get(0).getBody()).contains("기존 서류 자동 재검토 시작");
+		assertThat(saved.get(0).getTargetTab()).isEqualTo(NotificationTargetTab.CHANGES);
+		assertThat(saved.get(0).getChangeId()).isEqualTo(701L);
+		assertThat(saved.get(0).getDedupKey()).isEqualTo("revision-ready:10:701");
+
+		assertThat(saved.get(1).getUserId()).isEqualTo(20L);
+		assertThat(saved.get(1).getBody()).doesNotContain("기존 서류 자동 재검토 시작");
+		assertThat(saved.get(1).getDedupKey()).isEqualTo("revision-ready:20:701");
+	}
+
+	@Test
+	void distinguishesAutoRevisionActionRequiredFromManualAndCleanAutoReview() {
+		TrackedNotice tracker = tracked(101L, 10L, 1L, null);
+		when(trackedNoticeRepository.findById(101L)).thenReturn(Optional.of(tracker));
+
+		Review review = Review.queued(101L, 501L, "h".repeat(64), Review.TriggerSource.AUTO_REVISION, NOW);
+		ReviewItem needsUpdate = new ReviewItem(review, 1L, ReviewItem.Status.NEEDS_UPDATE, "부족", "보완", List.of(), List.of());
+		ReviewItem satisfied = new ReviewItem(review, 2L, ReviewItem.Status.SATISFIED, "충족", null, List.of(), List.of());
+		when(reviewItemRepository.findByReviewIdOrderByChecklistPositionAsc(901L))
+				.thenReturn(List.of(needsUpdate, satisfied));
+		when(reviewItemRepository.findByReviewIdOrderByChecklistPositionAsc(902L))
+				.thenReturn(List.of(satisfied));
+		when(reviewItemRepository.findByReviewIdOrderByChecklistPositionAsc(903L))
+				.thenReturn(List.of(needsUpdate));
+
+		service.notifyReviewReady(101L, 52L, 901L, Review.TriggerSource.AUTO_REVISION, "네트워크 유지관리", NOW);
+		service.notifyReviewReady(101L, 52L, 902L, Review.TriggerSource.AUTO_REVISION, "네트워크 유지관리", NOW);
+		service.notifyReviewReady(101L, 52L, 903L, Review.TriggerSource.MANUAL, "네트워크 유지관리", NOW);
+
+		ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+		verify(notificationRepository, times(3)).saveAndFlush(captor.capture());
+		List<Notification> saved = captor.getAllValues();
+
+		assertThat(saved.get(0).getType()).isEqualTo(NotificationType.AUTO_REVIEW_ACTION_REQUIRED);
+		assertThat(saved.get(0).getTitle()).isEqualTo("정정 후 서류 보완이 필요합니다");
+		assertThat(saved.get(0).getBody()).contains("보완 필요 1건 · 충족 1건");
+
+		assertThat(saved.get(1).getType()).isEqualTo(NotificationType.AUTO_REVIEW_READY);
+		assertThat(saved.get(1).getTitle()).isEqualTo("정정 후 서류 자동 재검토가 완료되었습니다");
+
+		assertThat(saved.get(2).getType()).isEqualTo(NotificationType.REVIEW_READY);
+		assertThat(saved.get(2).getTitle()).isEqualTo("서류 검토가 완료되었습니다");
+	}
+
+	@Test
+	void skipsUntrackedNoticeAndSwallowsDuplicateOrStorageErrors() {
+		TrackedNotice untracked = tracked(101L, 10L, 1L, NOW.minusSeconds(60));
+		when(trackedNoticeRepository.findById(101L)).thenReturn(Optional.of(untracked));
+
+		service.notifyReviewReady(101L, 52L, 901L, Review.TriggerSource.MANUAL, "공고", NOW);
+		verify(notificationRepository, never()).saveAndFlush(any());
+
+		TrackedNotice active = tracked(102L, 20L, 1L, null);
+		when(trackedNoticeRepository.findByNoticeIdAndUntrackedAtIsNullOrderByIdAsc(1L)).thenReturn(List.of(active));
+		when(notificationRepository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("dup"));
+
+		service.notifyChecklistReady(1L, 51L, 601L, "공고", 12, NOW);
+		verify(notificationRepository).saveAndFlush(any());
+	}
+
+	private static TrackedNotice tracked(Long id, Long userId, Long noticeId, Instant untrackedAt) {
+		TrackedNotice notice = new TrackedNotice(userId, noticeId, NOW.minusSeconds(300), untrackedAt);
+		ReflectionTestUtils.setField(notice, "id", id);
+		return notice;
+	}
+}

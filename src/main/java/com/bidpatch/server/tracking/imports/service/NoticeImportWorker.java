@@ -6,6 +6,7 @@ import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.notice.g2b.G2bNoticeSnapshot;
 import com.bidpatch.server.notice.g2b.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
+import com.bidpatch.server.notification.service.NotificationDispatchService;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
@@ -37,6 +38,7 @@ public class NoticeImportWorker {
 	private final NoticeImportCollectionService noticeImportCollectionService;
 	private final G2bNoticeClient g2bNoticeClient;
 	private final NoticeOriginalCollector noticeOriginalCollector;
+	private final NotificationDispatchService notificationDispatchService;
 	private final TransactionTemplate transactionTemplate;
 
 	NoticeImportWorker(
@@ -46,6 +48,7 @@ public class NoticeImportWorker {
 			NoticeImportCollectionService noticeImportCollectionService,
 			G2bNoticeClient g2bNoticeClient,
 			NoticeOriginalCollector noticeOriginalCollector,
+			NotificationDispatchService notificationDispatchService,
 			PlatformTransactionManager transactionManager
 	) {
 		this.noticeImportRepository = noticeImportRepository;
@@ -54,6 +57,7 @@ public class NoticeImportWorker {
 		this.noticeImportCollectionService = noticeImportCollectionService;
 		this.g2bNoticeClient = g2bNoticeClient;
 		this.noticeOriginalCollector = noticeOriginalCollector;
+		this.notificationDispatchService = notificationDispatchService;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
@@ -81,7 +85,9 @@ public class NoticeImportWorker {
 	private boolean process(Claim claim, Candidate candidate) {
 		Resolution resolution = resolve(candidate);
 		if (resolution.snapshot() == null) {
-			return Boolean.TRUE.equals(transactionTemplate.execute(status -> recordUncollected(claim, candidate, resolution)));
+			StepOutcome outcome = transactionTemplate.execute(status -> recordUncollected(claim, candidate, resolution));
+			dispatchFailureIfPresent(outcome);
+			return outcome != null && outcome.continued();
 		}
 
 		G2bNoticeSnapshot snapshot = resolution.snapshot();
@@ -163,25 +169,31 @@ public class NoticeImportWorker {
 			}
 		}
 		Resolution failure = Resolution.failed(SAVE_FAILED.code(), SAVE_FAILED.detail(), SAVE_FAILED.retryable());
-		return Boolean.TRUE.equals(transactionTemplate.execute(status -> recordUncollected(claim, candidate, failure)))
-				? StartCollection.FINISHED : StartCollection.LEASE_LOST;
+		StepOutcome outcome = transactionTemplate.execute(status -> recordUncollected(claim, candidate, failure));
+		dispatchFailureIfPresent(outcome);
+		return outcome != null && outcome.continued() ? StartCollection.FINISHED : StartCollection.LEASE_LOST;
 	}
 
-	private boolean recordUncollected(Claim claim, Candidate candidate, Resolution resolution) {
+	private StepOutcome recordUncollected(Claim claim, Candidate candidate, Resolution resolution) {
 		NoticeImport job = ownedJob(claim);
 		if (job == null) {
-			return false;
+			return StepOutcome.leaseLost();
 		}
 		NoticeImportItem item = noticeImportItemRepository.findById(candidate.id()).orElseThrow();
+		CollectionFailureNotification failureNotification = null;
 		if (item.getTrackedNoticeId() != null) {
 			FailureDetails failure = resolution.failure() != null ? resolution.failure()
 					: new FailureDetails(resolution.reasonCode(), "수집할 원문을 찾지 못했습니다.", false);
-			noticeImportCollectionService.failPendingCollection(job, item, failure);
+			Long failedNoticeId = noticeImportCollectionService.failPendingCollection(job, item, failure);
+			if (failedNoticeId != null) {
+				failureNotification = new CollectionFailureNotification(
+						failedNoticeId, item.getNoticeNumber(), "import-" + job.getId(), failure.detail(), Instant.now());
+			}
 		}
 		item.finish(resolution.outcome(), item.getTrackedNoticeId(), resolution.reasonCode(),
 				item.getConfirmedRevision(), null);
 		job.recordProgress(Instant.now(), resolution.failure());
-		return true;
+		return StepOutcome.ok(failureNotification);
 	}
 
 	private StartCollection prepare(Claim claim, Candidate candidate, G2bNoticeSnapshot snapshot) {
@@ -200,26 +212,47 @@ public class NoticeImportWorker {
 			CollectionResult result) {
 		for (int attempt = 0; attempt < 2; attempt++) {
 			try {
-				return Boolean.TRUE.equals(transactionTemplate.execute(
-						status -> completeCollection(claim, candidate, snapshot, result)));
+				StepOutcome outcome = transactionTemplate.execute(
+						status -> completeCollection(claim, candidate, snapshot, result));
+				dispatchFailureIfPresent(outcome);
+				return outcome != null && outcome.continued();
 			} catch (DataIntegrityViolationException | PessimisticLockingFailureException ex) {
 				// Any partial version write was rolled back with its attachments.
 			}
 		}
 		CollectionResult failed = new CollectionResult(null, SAVE_FAILED);
-		return Boolean.TRUE.equals(transactionTemplate.execute(
-				status -> completeCollection(claim, candidate, snapshot, failed)));
+		StepOutcome outcome = transactionTemplate.execute(
+				status -> completeCollection(claim, candidate, snapshot, failed));
+		dispatchFailureIfPresent(outcome);
+		return outcome != null && outcome.continued();
 	}
 
-	private boolean completeCollection(Claim claim, Candidate candidate, G2bNoticeSnapshot snapshot,
+	private StepOutcome completeCollection(Claim claim, Candidate candidate, G2bNoticeSnapshot snapshot,
 			CollectionResult result) {
 		NoticeImport job = ownedJob(claim);
 		if (job == null) {
-			return false;
+			return StepOutcome.leaseLost();
 		}
 		NoticeImportItem item = noticeImportItemRepository.findById(candidate.id()).orElseThrow();
-		noticeImportCollectionService.completeCollection(job, item, snapshot, result);
-		return true;
+		Long failedNoticeId = noticeImportCollectionService.completeCollection(job, item, snapshot, result);
+		CollectionFailureNotification failureNotification = null;
+		if (failedNoticeId != null && result.failure() != null) {
+			String label = snapshot.title() != null && !snapshot.title().isBlank()
+					? snapshot.title() : snapshot.noticeNumber();
+			failureNotification = new CollectionFailureNotification(
+					failedNoticeId, label, "import-" + job.getId(), result.failure().detail(), Instant.now());
+		}
+		return StepOutcome.ok(failureNotification);
+	}
+
+	private void dispatchFailureIfPresent(StepOutcome outcome) {
+		if (outcome == null || outcome.failureNotification() == null) {
+			return;
+		}
+		CollectionFailureNotification failure = outcome.failureNotification();
+		notificationDispatchService.notifyCollectionFailed(
+				failure.noticeId(), failure.noticeLabel(), failure.sourceKey(),
+				failure.failureDetail(), failure.occurredAt());
 	}
 
 	private void finish(Claim claim) {
@@ -237,6 +270,16 @@ public class NoticeImportWorker {
 	private record Candidate(Long id, String number, String observedRevision) { }
 	private record Claim(Long importId, String token, List<Candidate> candidates) { }
 	private enum StartCollection { DOWNLOAD, FINISHED, LEASE_LOST }
+	private record CollectionFailureNotification(
+			Long noticeId, String noticeLabel, String sourceKey, String failureDetail, Instant occurredAt) { }
+	private record StepOutcome(boolean continued, CollectionFailureNotification failureNotification) {
+		static StepOutcome ok(CollectionFailureNotification failureNotification) {
+			return new StepOutcome(true, failureNotification);
+		}
+		static StepOutcome leaseLost() {
+			return new StepOutcome(false, null);
+		}
+	}
 
 	private record Resolution(G2bNoticeSnapshot snapshot, Outcome outcome, String reasonCode, FailureDetails failure) {
 		static Resolution skipped(Outcome outcome, String reason) {

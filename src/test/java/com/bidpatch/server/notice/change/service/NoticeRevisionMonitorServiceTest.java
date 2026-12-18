@@ -24,6 +24,7 @@ import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.notification.service.NotificationDispatchService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,6 +50,7 @@ class NoticeRevisionMonitorServiceTest {
 	private final NoticeOriginalCollector collector = mock(NoticeOriginalCollector.class);
 	private final ChecklistAnalysisService checklistAnalysisService = mock(ChecklistAnalysisService.class);
 	private final RevisionAnalysisService revisionAnalysisService = mock(RevisionAnalysisService.class);
+	private final NotificationDispatchService notificationDispatchService = mock(NotificationDispatchService.class);
 	private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
 
 	private NoticeRevisionMonitorService service;
@@ -67,6 +69,7 @@ class NoticeRevisionMonitorServiceTest {
 				collector,
 				checklistAnalysisService,
 				revisionAnalysisService,
+				notificationDispatchService,
 				txManager,
 				Clock.fixed(NOW, ZoneOffset.UTC),
 				true
