@@ -142,6 +142,10 @@ public class Notice {
 		lastContentVerifiedAt = Objects.requireNonNull(verifiedAt);
 	}
 
+	public void recordContentVerified(Instant verifiedAt) {
+		lastContentVerifiedAt = Objects.requireNonNull(verifiedAt);
+	}
+
 	public void failCollection(FailureDetails failure) {
 		collectionStatus = CollectionStatus.FAILED;
 		collectionFailure = Objects.requireNonNull(failure);

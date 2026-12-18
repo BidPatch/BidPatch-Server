@@ -17,7 +17,12 @@ import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
+import com.bidpatch.server.notice.change.domain.NoticeChange;
+import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
+import com.bidpatch.server.notice.change.service.RevisionAnalysisService;
+import com.bidpatch.server.notice.change.service.RevisionAnalysisValidationException;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
@@ -29,6 +34,7 @@ import com.bidpatch.server.submission.review.domain.Review;
 import com.bidpatch.server.submission.review.repository.ReviewRepository;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisValidationException;
+import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -51,14 +57,19 @@ class AnalysisAttemptWorkerTest {
 	private final AnalysisAttemptRepository attemptRepository = mock(AnalysisAttemptRepository.class);
 	private final ChecklistRepository checklistRepository = mock(ChecklistRepository.class);
 	private final ChecklistAnalysisService checklistAnalysisService = mock(ChecklistAnalysisService.class);
+	private final NoticeChangeRepository noticeChangeRepository = mock(NoticeChangeRepository.class);
+	private final RevisionAnalysisService revisionAnalysisService = mock(RevisionAnalysisService.class);
 	private final ReviewRepository reviewRepository = mock(ReviewRepository.class);
 	private final ReviewAnalysisService reviewAnalysisService = mock(ReviewAnalysisService.class);
+	private final TrackedNoticeRepository trackedNoticeRepository = mock(TrackedNoticeRepository.class);
 	private final FastApiAnalysisClient client = mock(FastApiAnalysisClient.class);
 	private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
 	private final JsonMapper mapper = JsonMapper.builder().build();
 
 	private AnalysisAttemptWorker worker;
 	private Checklist checklist;
+	private Checklist v2Checklist;
+	private NoticeChange noticeChange;
 	private Review review;
 
 	@BeforeEach
@@ -69,8 +80,11 @@ class AnalysisAttemptWorkerTest {
 				attemptRepository,
 				checklistRepository,
 				checklistAnalysisService,
+				noticeChangeRepository,
+				revisionAnalysisService,
 				reviewRepository,
 				reviewAnalysisService,
+				trackedNoticeRepository,
 				client,
 				txManager,
 				Clock.fixed(NOW, ZoneOffset.UTC)
@@ -83,8 +97,16 @@ class AnalysisAttemptWorkerTest {
 				"조달청", "수요기관", NOW, NOW.plusSeconds(86400), "https://g2b.go.kr",
 				"g2b/body.hwpx", "m".repeat(64), "s".repeat(64), NOW);
 		ReflectionTestUtils.setField(version, "id", 101L);
+		NoticeVersion version2 = new NoticeVersion(notice, 2, "001", "정정공고", "공고 정정",
+				"조달청", "수요기관", NOW, NOW.plusSeconds(172800), "https://g2b.go.kr/v2",
+				"g2b/body-v2.hwpx", "n".repeat(64), "t".repeat(64), NOW);
+		ReflectionTestUtils.setField(version2, "id", 102L);
 		checklist = Checklist.queued(version, NOW);
 		ReflectionTestUtils.setField(checklist, "id", 501L);
+		v2Checklist = Checklist.queued(version2, NOW);
+		ReflectionTestUtils.setField(v2Checklist, "id", 502L);
+		noticeChange = NoticeChange.queued(version, version2, NOW);
+		ReflectionTestUtils.setField(noticeChange, "id", 601L);
 		review = Review.queued(201L, 501L, "h".repeat(64), NOW);
 		ReflectionTestUtils.setField(review, "id", 701L);
 	}
@@ -299,6 +321,98 @@ class AnalysisAttemptWorkerTest {
 		assertThat(attempt.getStatus()).isEqualTo(AnalysisAttempt.Status.FAILED);
 		assertThat(review.getStatus()).isEqualTo(Review.Status.FAILED);
 		assertThat(review.getFailure().code()).isEqualTo("ANALYSIS_RESULT_INVALID");
+	}
+
+	@Test
+	void defersRevisionSubmitWhilePreviousChecklistIsStillInProgress() {
+		AnalysisAttempt attempt = queuedRevisionAttempt(40L, 1);
+		stubRevisionClaim(attempt);
+		// V1 checklist is still QUEUED
+		when(checklistRepository.findByNoticeVersion_Id(101L)).thenReturn(Optional.of(checklist));
+
+		worker.processNext();
+
+		assertThat(attempt.getStatus()).isEqualTo(AnalysisAttempt.Status.QUEUED);
+		assertThat(attempt.getNextRunAt()).isEqualTo(NOW.plusSeconds(15));
+		verify(client, never()).submitRevision(any(), any(), any());
+	}
+
+	@Test
+	void submitsPollsAppliesRevisionAndAutoEnqueuesReviewsAfterCommit() {
+		checklist.markReady(List.of(), NOW);
+		when(checklistRepository.findByNoticeVersion_Id(101L)).thenReturn(Optional.of(checklist));
+		AnalysisAttempt attempt = queuedRevisionAttempt(41L, 1);
+		stubRevisionClaim(attempt);
+		when(client.submitRevision(101L, 102L, "analysis:revision:102:1"))
+				.thenReturn(new AcceptedAnalysisResponse("ana_chg_01", "QUEUED"));
+
+		worker.processNext();
+
+		assertThat(attempt.getStatus()).isEqualTo(AnalysisAttempt.Status.POLLING);
+		assertThat(attempt.getAnalysisId()).isEqualTo("ana_chg_01");
+		assertThat(noticeChange.getComparisonStatus()).isEqualTo(NoticeChange.ComparisonStatus.RUNNING);
+		assertThat(v2Checklist.getStatus()).isEqualTo(Checklist.Status.RUNNING);
+
+		attempt.leaseUntil(NOW);
+		JsonNode resultNode = mapper.readTree(
+				"{\"fromVersionId\":\"101\",\"toVersionId\":\"102\",\"changes\":[],\"checklistItems\":[],\"submissionUnits\":[]}");
+		RevisionAnalysisResult parsed = new RevisionAnalysisResult("101", "102", List.of(), List.of(), List.of());
+		when(client.getAnalysis("ana_chg_01"))
+				.thenReturn(new AnalysisStatusResponse("ana_chg_01", "REVISION", "SUCCEEDED", resultNode, null));
+		when(client.parseRevisionResult(resultNode)).thenReturn(parsed);
+		when(trackedNoticeRepository.findActiveIdsByNoticeId(1L)).thenReturn(List.of(201L, 202L));
+
+		worker.processNext();
+
+		verify(revisionAnalysisService).applyRevisionResult(eq(noticeChange), eq(v2Checklist), eq(parsed), eq(NOW));
+		assertThat(attempt.getStatus()).isEqualTo(AnalysisAttempt.Status.SUCCEEDED);
+		verify(reviewAnalysisService).enqueueReviewIfDocumentsExist(201L, 502L, NOW);
+		verify(reviewAnalysisService).enqueueReviewIfDocumentsExist(202L, 502L, NOW);
+	}
+
+	@Test
+	void synchronizesNoticeChangeAndChecklistStatusOnRevisionValidationFailure() {
+		AnalysisAttempt attempt = pollingRevisionAttempt(42L, 1, "ana_chg_bad");
+		stubRevisionClaim(attempt);
+		JsonNode badNode = mapper.readTree(
+				"{\"fromVersionId\":\"101\",\"toVersionId\":\"102\",\"changes\":[],\"checklistItems\":[],\"submissionUnits\":[]}");
+		RevisionAnalysisResult parsed = new RevisionAnalysisResult("101", "102", List.of(), List.of(), List.of());
+		when(client.getAnalysis("ana_chg_bad"))
+				.thenReturn(new AnalysisStatusResponse("ana_chg_bad", "REVISION", "SUCCEEDED", badNode, null));
+		when(client.parseRevisionResult(badNode)).thenReturn(parsed);
+		doThrow(new RevisionAnalysisValidationException("정정 근거 불일치"))
+				.when(revisionAnalysisService).applyRevisionResult(eq(noticeChange), eq(v2Checklist), eq(parsed), eq(NOW));
+
+		worker.processNext();
+
+		assertThat(attempt.getStatus()).isEqualTo(AnalysisAttempt.Status.FAILED);
+		assertThat(noticeChange.getComparisonStatus()).isEqualTo(NoticeChange.ComparisonStatus.FAILED);
+		assertThat(v2Checklist.getStatus()).isEqualTo(Checklist.Status.FAILED);
+		assertThat(noticeChange.getFailure().code()).isEqualTo("ANALYSIS_RESULT_INVALID");
+		assertThat(v2Checklist.getFailure().code()).isEqualTo("ANALYSIS_RESULT_INVALID");
+		verify(reviewAnalysisService, never()).enqueueReviewIfDocumentsExist(any(), any(Long.class), any());
+	}
+
+	private void stubRevisionClaim(AnalysisAttempt attempt) {
+		when(attemptRepository.findDueAttemptIds(any(), eq(NOW), any())).thenReturn(List.of(attempt.getId()));
+		when(attemptRepository.findByIdForUpdate(attempt.getId())).thenReturn(Optional.of(attempt));
+		when(attemptRepository.findFirstByNoticeChangeIdOrderByAttemptNumberDesc(noticeChange.getId()))
+				.thenReturn(Optional.of(attempt));
+		when(noticeChangeRepository.findByIdForUpdate(noticeChange.getId())).thenReturn(Optional.of(noticeChange));
+		when(checklistRepository.findByNoticeVersion_IdForUpdate(102L)).thenReturn(Optional.of(v2Checklist));
+	}
+
+	private AnalysisAttempt queuedRevisionAttempt(Long id, int number) {
+		AnalysisAttempt attempt = AnalysisAttempt.queuedForRevision(
+				noticeChange.getId(), 102L, number, NOW, NOW, NOW.plus(Duration.ofMinutes(15)));
+		ReflectionTestUtils.setField(attempt, "id", id);
+		return attempt;
+	}
+
+	private AnalysisAttempt pollingRevisionAttempt(Long id, int number, String analysisId) {
+		AnalysisAttempt attempt = queuedRevisionAttempt(id, number);
+		attempt.markSubmitted(analysisId, NOW);
+		return attempt;
 	}
 
 	private void stubClaim(AnalysisAttempt attempt) {

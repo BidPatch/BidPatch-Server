@@ -76,6 +76,14 @@ public class G2bNoticeClient {
 	}
 
 	public Optional<G2bNoticeSnapshot> lookupLatest(String noticeNumber, String observedRevision) {
+		return lookupLatest(noticeNumber, null, observedRevision);
+	}
+
+	public Optional<G2bNoticeSnapshot> lookupLatest(
+			String noticeNumber,
+			Notice.ProcurementRoute knownRoute,
+			String observedRevision
+	) {
 		if (!isConfigured()) {
 			throw failure(Reason.CONFIGURATION_REQUIRED);
 		}
@@ -83,7 +91,10 @@ public class G2bNoticeClient {
 			throw failure(Reason.INVALID_RESPONSE);
 		}
 		int observed = observedRevision == null || observedRevision.isBlank() ? -1 : revision(observedRevision);
-		for (NoticeRoute route : NoticeRoute.values()) {
+		List<NoticeRoute> routes = knownRoute != null
+				? List.of(NoticeRoute.forProcurementRoute(knownRoute))
+				: List.of(NoticeRoute.values());
+		for (NoticeRoute route : routes) {
 			JsonNode latest = lookup(route, noticeNumber);
 			if (latest != null) {
 				if (revision(text(latest, "bidNtceOrd")) < observed) {
@@ -360,6 +371,15 @@ public class G2bNoticeClient {
 		NoticeRoute(Notice.ProcurementRoute procurementRoute, String operation) {
 			this.procurementRoute = procurementRoute;
 			this.operation = operation;
+		}
+
+		private static NoticeRoute forProcurementRoute(Notice.ProcurementRoute route) {
+			for (NoticeRoute candidate : values()) {
+				if (candidate.procurementRoute == route) {
+					return candidate;
+				}
+			}
+			throw new IllegalArgumentException("Unsupported procurement route: " + route);
 		}
 	}
 }

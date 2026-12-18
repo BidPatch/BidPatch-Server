@@ -82,8 +82,13 @@ public class NoticeOriginalCollector {
 					stored.ref(), stored.sha256()));
 		}
 		return new CollectedOriginals(original.ref(),
-				sha256(snapshot.sourceMetadataJson().getBytes(StandardCharsets.UTF_8)),
+				metadataHash(snapshot.sourceMetadataJson()),
 				snapshotHash(snapshot, metadata, original, attachments), List.copyOf(attachments));
+	}
+
+	public static String metadataHash(String sourceMetadataJson) {
+		String normalized = sourceMetadataJson == null ? "" : sourceMetadataJson;
+		return sha256(normalized.getBytes(StandardCharsets.UTF_8));
 	}
 
 	private JsonNode readMetadata(String source) {

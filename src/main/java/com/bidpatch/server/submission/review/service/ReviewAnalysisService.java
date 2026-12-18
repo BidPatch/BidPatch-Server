@@ -161,6 +161,36 @@ public class ReviewAnalysisService {
 		return Optional.ofNullable(outcome);
 	}
 
+	@Transactional
+	public Optional<StartReviewOutcome> enqueueReviewIfDocumentsExist(
+			Long trackedNoticeId,
+			Long checklistId,
+			Instant now
+	) {
+		if (trackedNoticeId == null || trackedNoticeId <= 0 || checklistId == null || checklistId <= 0) {
+			return Optional.empty();
+		}
+		TrackedNotice tracked = trackedNoticeRepository.findByIdForUpdate(trackedNoticeId).orElse(null);
+		if (tracked == null || tracked.getUntrackedAt() != null) {
+			return Optional.empty();
+		}
+		Checklist readyChecklist = checklistRepository.findById(checklistId).orElse(null);
+		if (readyChecklist == null || readyChecklist.getStatus() != Checklist.Status.READY) {
+			return Optional.empty();
+		}
+		if (!checklistItemRepository.existsByChecklist_Id(readyChecklist.getId())) {
+			return Optional.empty();
+		}
+		StartReviewOutcome outcome = enqueueForChecklist(
+				trackedNoticeId,
+				readyChecklist,
+				readyChecklist.getNoticeVersion().getId(),
+				now,
+				false
+		);
+		return Optional.ofNullable(outcome);
+	}
+
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void applyDocumentReviewResult(
 			Review review,

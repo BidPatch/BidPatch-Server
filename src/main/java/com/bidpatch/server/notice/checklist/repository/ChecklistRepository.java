@@ -15,4 +15,8 @@ public interface ChecklistRepository extends JpaRepository<Checklist, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select checklist from Checklist checklist where checklist.id = :id")
 	Optional<Checklist> findByIdForUpdate(@Param("id") Long id);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select checklist from Checklist checklist where checklist.noticeVersion.id = :noticeVersionId")
+	Optional<Checklist> findByNoticeVersion_IdForUpdate(@Param("noticeVersionId") Long noticeVersionId);
 }

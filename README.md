@@ -69,16 +69,20 @@ export BIDPATCH_WEB_ORIGIN=http://localhost:5173
 
 실사용 확장은 [Client의 확장 설치 안내](https://github.com/BidPatch/BidPatch-Client/pull/9)에 따라 `dist`를 로드하고 이 Spring을 바라보게 빌드합니다. 현재 진행 중인 공개 공고로 등록을 검증하고, 종료된 공고에서는 추적 목록이 추가되지 않는지 확인합니다.
 
-## AI Agent 체크리스트·서류 검토 분석 연동
+## AI Agent 체크리스트·정정 비교·서류 검토 분석 연동
 
-공고의 최초 버전(V1)이 저장되면 `checklists(QUEUED)`와 1차 `analysis_attempts(QUEUED)`가 함께 생성됩니다. 체크리스트가 `READY` 상태이고 유효한 업로드 서류가 1건 이상 있을 때 `POST /api/v1/tracked-notices/{trackedNoticeId}/review-results`를 호출하면 현재 문서 집합 해시 기준으로 `reviews(QUEUED)`·`review_documents`·`analysis_attempts(QUEUED)`가 예약됩니다. 아래 환경 변수가 모두 설정된 경우 `AnalysisAttemptWorker`가 FastAPI `/internal/v1/analyses`에 `INITIAL_CHECKLIST` 및 `DOCUMENT_REVIEW`를 비동기로 접수하고 결과를 폴링·검증해 반영합니다.
+공고의 최초 버전(V1)이 저장되면 `checklists(QUEUED)`와 1차 `analysis_attempts(QUEUED)`가 함께 생성됩니다. 정정공고(V2+)가 감지되면 `notice_changes(QUEUED)`·새 `checklists(QUEUED)`·`analysis_attempts(QUEUED)`가 함께 생성되고, 정정 비교 완료 직후 유효한 업로드 서류가 있는 활성 추적 공고에 대해 서버가 자동으로 `DOCUMENT_REVIEW` 재검토를 예약합니다. 체크리스트가 `READY` 상태이고 유효한 업로드 서류가 1건 이상 있을 때 `POST /api/v1/tracked-notices/{trackedNoticeId}/review-results`를 호출하면 현재 문서 집합 해시 기준으로 `reviews(QUEUED)`·`review_documents`·`analysis_attempts(QUEUED)`가 예약됩니다. 아래 환경 변수가 모두 설정된 경우 `AnalysisAttemptWorker`가 FastAPI `/internal/v1/analyses`에 `INITIAL_CHECKLIST`, `REVISION`, `DOCUMENT_REVIEW`를 비동기로 접수하고 결과를 폴링·검증해 반영합니다.
 
 | 환경 변수 | 기본값 | 설명 |
 | --- | --- | --- |
 | `BIDPATCH_AGENT_BASE_URL` | 빈 값 | FastAPI AI Agent 기본 주소 (예: `http://127.0.0.1:8000`) |
 | `BIDPATCH_AGENT_SERVICE_TOKEN` | 빈 값 | FastAPI와 공유하는 내부 API Bearer 서비스 토큰 |
 
-두 환경 변수가 비어 있으면 분석 워커는 외부 호출을 수행하지 않습니다. 생성 상태와 완료된 요건은 `GET /api/v1/tracked-notices/{trackedNoticeId}/checklist`로, 서류 검토 상태·항목별 결과·이력은 `GET /api/v1/tracked-notices/{trackedNoticeId}/review-results`로 조회합니다. AI Agent 쪽 DB 입력 설정은 [Agent 읽기 뷰 설정](docs/agent-read-views.md)을 따릅니다.
+두 환경 변수가 비어 있으면 분석 워커는 외부 호출을 수행하지 않습니다. 생성 상태와 완료된 요건은 `GET /api/v1/tracked-notices/{trackedNoticeId}/checklist`로, 정정 이력·전후 비교는 `GET /api/v1/tracked-notices/{trackedNoticeId}/changes`로, 서류 검토 상태·항목별 결과·이력은 `GET /api/v1/tracked-notices/{trackedNoticeId}/review-results`로 조회합니다. AI Agent 쪽 DB 입력 설정은 [Agent 읽기 뷰 설정](docs/agent-read-views.md)을 따릅니다.
+
+## 정정공고 정기 모니터링
+
+`NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`) 전체를 매시간(`bidpatch.revision-monitor.cron`, 기본 `0 0 * * * *`, `Asia/Seoul`) 공고당 1회씩 확인합니다. 공식 차수·메타데이터 변경이 감지되거나 정기 실물 검증 주기(평소 7일 · 마감 24시간 이내 공고는 24시간)가 경과해 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
 
 ## 차수별 사용자 제출 완료 표시
 

@@ -8,7 +8,12 @@ import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
+import com.bidpatch.server.notice.change.domain.NoticeChange;
+import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
+import com.bidpatch.server.notice.change.service.RevisionAnalysisService;
+import com.bidpatch.server.notice.change.service.RevisionAnalysisValidationException;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
@@ -18,11 +23,14 @@ import com.bidpatch.server.submission.review.domain.Review;
 import com.bidpatch.server.submission.review.repository.ReviewRepository;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisValidationException;
+import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -34,10 +42,13 @@ import tools.jackson.databind.JsonNode;
 @Component
 public class AnalysisAttemptWorker {
 
+	private static final Logger log = LoggerFactory.getLogger(AnalysisAttemptWorker.class);
+
 	static final int MAX_ATTEMPTS = 3;
 	static final Duration INITIAL_POLL_DELAY = Duration.ofSeconds(5);
 	static final Duration MAX_POLL_DELAY = Duration.ofSeconds(30);
 	static final Duration NOT_FOUND_RETRY_DELAY = Duration.ofSeconds(5);
+	static final Duration DEFER_PREVIOUS_CHECKLIST_DELAY = Duration.ofSeconds(15);
 	static final Duration LEASE_DURATION = Duration.ofSeconds(60);
 	static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(30);
 	static final Duration SECOND_RETRY_DELAY = Duration.ofSeconds(60);
@@ -60,8 +71,11 @@ public class AnalysisAttemptWorker {
 	private final AnalysisAttemptRepository analysisAttemptRepository;
 	private final ChecklistRepository checklistRepository;
 	private final ChecklistAnalysisService checklistAnalysisService;
+	private final NoticeChangeRepository noticeChangeRepository;
+	private final RevisionAnalysisService revisionAnalysisService;
 	private final ReviewRepository reviewRepository;
 	private final ReviewAnalysisService reviewAnalysisService;
+	private final TrackedNoticeRepository trackedNoticeRepository;
 	private final FastApiAnalysisClient fastApiAnalysisClient;
 	private final TransactionTemplate transactionTemplate;
 	private final Clock clock;
@@ -71,8 +85,11 @@ public class AnalysisAttemptWorker {
 			AnalysisAttemptRepository analysisAttemptRepository,
 			ChecklistRepository checklistRepository,
 			ChecklistAnalysisService checklistAnalysisService,
+			NoticeChangeRepository noticeChangeRepository,
+			RevisionAnalysisService revisionAnalysisService,
 			ReviewRepository reviewRepository,
 			ReviewAnalysisService reviewAnalysisService,
+			TrackedNoticeRepository trackedNoticeRepository,
 			FastApiAnalysisClient fastApiAnalysisClient,
 			PlatformTransactionManager transactionManager
 	) {
@@ -80,8 +97,11 @@ public class AnalysisAttemptWorker {
 				analysisAttemptRepository,
 				checklistRepository,
 				checklistAnalysisService,
+				noticeChangeRepository,
+				revisionAnalysisService,
 				reviewRepository,
 				reviewAnalysisService,
+				trackedNoticeRepository,
 				fastApiAnalysisClient,
 				transactionManager,
 				Clock.systemUTC()
@@ -92,8 +112,11 @@ public class AnalysisAttemptWorker {
 			AnalysisAttemptRepository analysisAttemptRepository,
 			ChecklistRepository checklistRepository,
 			ChecklistAnalysisService checklistAnalysisService,
+			NoticeChangeRepository noticeChangeRepository,
+			RevisionAnalysisService revisionAnalysisService,
 			ReviewRepository reviewRepository,
 			ReviewAnalysisService reviewAnalysisService,
+			TrackedNoticeRepository trackedNoticeRepository,
 			FastApiAnalysisClient fastApiAnalysisClient,
 			PlatformTransactionManager transactionManager,
 			Clock clock
@@ -101,8 +124,11 @@ public class AnalysisAttemptWorker {
 		this.analysisAttemptRepository = analysisAttemptRepository;
 		this.checklistRepository = checklistRepository;
 		this.checklistAnalysisService = checklistAnalysisService;
+		this.noticeChangeRepository = noticeChangeRepository;
+		this.revisionAnalysisService = revisionAnalysisService;
 		this.reviewRepository = reviewRepository;
 		this.reviewAnalysisService = reviewAnalysisService;
+		this.trackedNoticeRepository = trackedNoticeRepository;
 		this.fastApiAnalysisClient = fastApiAnalysisClient;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.clock = clock;
@@ -119,7 +145,10 @@ public class AnalysisAttemptWorker {
 			return;
 		}
 		ExternalOutcome outcome = executeExternalCall(claim);
-		transactionTemplate.executeWithoutResult(status -> applyOutcome(claim, outcome));
+		RevisionCompletedEvent completedRevision = transactionTemplate.execute(status -> applyOutcome(claim, outcome));
+		if (completedRevision != null) {
+			enqueueReviewsAfterRevision(completedRevision);
+		}
 	}
 
 	private ClaimedAttempt claimNext() {
@@ -138,11 +167,13 @@ public class AnalysisAttemptWorker {
 		if (attempt.getChecklistId() != null) {
 			targetKind = TargetKind.INITIAL_CHECKLIST;
 			targetId = attempt.getChecklistId();
+		} else if (attempt.getNoticeChangeId() != null) {
+			targetKind = TargetKind.REVISION;
+			targetId = attempt.getNoticeChangeId();
 		} else if (attempt.getReviewId() != null) {
 			targetKind = TargetKind.DOCUMENT_REVIEW;
 			targetId = attempt.getReviewId();
 		} else {
-			// Revision orchestration will be wired in a follow-up PR.
 			return null;
 		}
 
@@ -160,13 +191,19 @@ public class AnalysisAttemptWorker {
 			return null;
 		}
 
-		attempt.leaseUntil(now.plus(LEASE_DURATION));
 		Action action = attempt.getAnalysisId() == null ? Action.SUBMIT : Action.POLL;
+		if (action == Action.SUBMIT && target.shouldDeferSubmission()) {
+			attempt.leaseUntil(clampToExpiry(now.plus(DEFER_PREVIOUS_CHECKLIST_DELAY), attempt.getExpiresAt()));
+			return null;
+		}
+
+		attempt.leaseUntil(now.plus(LEASE_DURATION));
 		return new ClaimedAttempt(
 				attempt.getId(),
 				targetKind,
 				targetId,
-				target.submitTargetId(),
+				target.submitPrimaryId(),
+				target.submitSecondaryId(),
 				attempt.getAttemptNumber(),
 				attempt.getIdempotencyKey(),
 				attempt.getAnalysisId(),
@@ -177,9 +214,14 @@ public class AnalysisAttemptWorker {
 	private ExternalOutcome executeExternalCall(ClaimedAttempt claim) {
 		try {
 			if (claim.action() == Action.SUBMIT) {
-				AcceptedAnalysisResponse accepted = claim.targetKind() == TargetKind.INITIAL_CHECKLIST
-						? fastApiAnalysisClient.submitInitialChecklist(claim.submitTargetId(), claim.idempotencyKey())
-						: fastApiAnalysisClient.submitDocumentReview(claim.submitTargetId(), claim.idempotencyKey());
+				AcceptedAnalysisResponse accepted = switch (claim.targetKind()) {
+					case INITIAL_CHECKLIST -> fastApiAnalysisClient.submitInitialChecklist(
+							claim.submitPrimaryId(), claim.idempotencyKey());
+					case REVISION -> fastApiAnalysisClient.submitRevision(
+							claim.submitPrimaryId(), claim.submitSecondaryId(), claim.idempotencyKey());
+					case DOCUMENT_REVIEW -> fastApiAnalysisClient.submitDocumentReview(
+							claim.submitPrimaryId(), claim.idempotencyKey());
+				};
 				return ExternalOutcome.submitted(accepted);
 			}
 			AnalysisStatusResponse statusResponse = fastApiAnalysisClient.getAnalysis(claim.analysisId());
@@ -189,26 +231,26 @@ public class AnalysisAttemptWorker {
 		}
 	}
 
-	private void applyOutcome(ClaimedAttempt claim, ExternalOutcome outcome) {
+	private RevisionCompletedEvent applyOutcome(ClaimedAttempt claim, ExternalOutcome outcome) {
 		Instant now = clock.instant();
 		AnalysisAttempt attempt = analysisAttemptRepository.findByIdForUpdate(claim.attemptId()).orElse(null);
 		if (attempt == null || attempt.isTerminal()) {
-			return;
+			return null;
 		}
 		TargetHandle target = lockTarget(claim.targetKind(), claim.targetId());
 		if (target == null || target.isReady()) {
-			return;
+			return null;
 		}
 		AnalysisAttempt latest = target.findLatestAttempt().orElse(null);
 		if (latest != null && latest.getAttemptNumber() > attempt.getAttemptNumber()) {
-			return;
+			return null;
 		}
 
 		if (claim.action() == Action.SUBMIT) {
 			applySubmitOutcome(attempt, target, outcome, now);
-		} else {
-			applyPollOutcome(attempt, target, outcome, now);
+			return null;
 		}
+		return applyPollOutcome(attempt, target, outcome, now);
 	}
 
 	private void applySubmitOutcome(
@@ -233,7 +275,7 @@ public class AnalysisAttemptWorker {
 		failAttemptAndMaybeRetry(attempt, target, failure, now);
 	}
 
-	private void applyPollOutcome(
+	private RevisionCompletedEvent applyPollOutcome(
 			AnalysisAttempt attempt,
 			TargetHandle target,
 			ExternalOutcome outcome,
@@ -248,16 +290,16 @@ public class AnalysisAttemptWorker {
 				} else {
 					failAttemptAndMaybeRetry(attempt, target, NOT_FOUND_FAILURE, now);
 				}
-				return;
+				return null;
 			}
 			if (error.kind() == Kind.TRANSIENT && now.isBefore(attempt.getExpiresAt())) {
 				Instant retryAt = clampToExpiry(now.plus(backoffDelay(attempt.getPollCount())), attempt.getExpiresAt());
 				attempt.scheduleBackoff(retryAt);
-				return;
+				return null;
 			}
 			FailureDetails failure = error.kind() == Kind.TRANSIENT ? EXPIRED_FAILURE : error.toFailureDetails();
 			failAttemptAndMaybeRetry(attempt, target, failure, now);
-			return;
+			return null;
 		}
 
 		AnalysisStatusResponse response = outcome.polled();
@@ -265,25 +307,26 @@ public class AnalysisAttemptWorker {
 		if ("QUEUED".equals(status) || "RUNNING".equals(status)) {
 			if (!now.isBefore(attempt.getExpiresAt())) {
 				failAttemptAndMaybeRetry(attempt, target, EXPIRED_FAILURE, now);
-				return;
+				return null;
 			}
 			if ("RUNNING".equals(status)) {
 				target.markRunning(now);
 			}
 			Instant nextPoll = clampToExpiry(now.plus(backoffDelay(attempt.getPollCount())), attempt.getExpiresAt());
 			attempt.scheduleNextPoll(nextPoll);
-			return;
+			return null;
 		}
 		if ("FAILED".equals(status)) {
 			failAttemptAndMaybeRetry(attempt, target, response.failure(), now);
-			return;
+			return null;
 		}
 		if ("SUCCEEDED".equals(status)) {
-			applySucceededResult(attempt, target, response, now);
+			return applySucceededResult(attempt, target, response, now);
 		}
+		return null;
 	}
 
-	private void applySucceededResult(
+	private RevisionCompletedEvent applySucceededResult(
 			AnalysisAttempt attempt,
 			TargetHandle target,
 			AnalysisStatusResponse response,
@@ -296,16 +339,34 @@ public class AnalysisAttemptWorker {
 					false
 			);
 			failAttemptAndMaybeRetry(attempt, target, mismatch, now);
-			return;
+			return null;
 		}
 		try {
 			target.applyResult(response.result(), now);
 			attempt.markSucceeded();
+			return target.revisionCompletedEvent(now);
 		} catch (FastApiClientException exception) {
 			failAttemptAndMaybeRetry(attempt, target, exception.toFailureDetails(), now);
-		} catch (ChecklistAnalysisValidationException | ReviewAnalysisValidationException exception) {
+			return null;
+		} catch (ChecklistAnalysisValidationException
+				| RevisionAnalysisValidationException
+				| ReviewAnalysisValidationException exception) {
 			FailureDetails invalid = new FailureDetails("ANALYSIS_RESULT_INVALID", exception.getMessage(), false);
 			failAttemptAndMaybeRetry(attempt, target, invalid, now);
+			return null;
+		}
+	}
+
+	private void enqueueReviewsAfterRevision(RevisionCompletedEvent event) {
+		List<Long> activeTrackedNoticeIds = trackedNoticeRepository.findActiveIdsByNoticeId(event.noticeId());
+		for (Long trackedNoticeId : activeTrackedNoticeIds) {
+			try {
+				reviewAnalysisService.enqueueReviewIfDocumentsExist(
+						trackedNoticeId, event.checklistId(), event.completedAt());
+			} catch (RuntimeException exception) {
+				log.warn("정정 완료 후 자동 서류 검토 예약에 실패했습니다 (trackedNoticeId={}, checklistId={})",
+						trackedNoticeId, event.checklistId(), exception);
+			}
 		}
 	}
 
@@ -333,6 +394,19 @@ public class AnalysisAttemptWorker {
 			Checklist checklist = checklistRepository.findByIdForUpdate(targetId).orElse(null);
 			return checklist == null ? null : new ChecklistTarget(checklist);
 		}
+		if (targetKind == TargetKind.REVISION) {
+			NoticeChange change = noticeChangeRepository.findByIdForUpdate(targetId).orElse(null);
+			if (change == null) {
+				return null;
+			}
+			Checklist targetChecklist = checklistRepository
+					.findByNoticeVersion_IdForUpdate(change.getToVersion().getId())
+					.orElse(null);
+			if (targetChecklist == null) {
+				return null;
+			}
+			return new RevisionTarget(change, targetChecklist);
+		}
 		Review review = reviewRepository.findByIdForUpdate(targetId).orElse(null);
 		return review == null ? null : new ReviewTarget(review);
 	}
@@ -352,12 +426,18 @@ public class AnalysisAttemptWorker {
 	}
 
 	private enum TargetKind {
-		INITIAL_CHECKLIST, DOCUMENT_REVIEW
+		INITIAL_CHECKLIST, REVISION, DOCUMENT_REVIEW
 	}
 
 	private interface TargetHandle {
 		boolean isReady();
-		Long submitTargetId();
+		Long submitPrimaryId();
+		default Long submitSecondaryId() {
+			return null;
+		}
+		default boolean shouldDeferSubmission() {
+			return false;
+		}
 		String expectedResultType();
 		void markRunning(Instant now);
 		void requeue(Instant now);
@@ -365,6 +445,9 @@ public class AnalysisAttemptWorker {
 		Optional<AnalysisAttempt> findLatestAttempt();
 		AnalysisAttempt createRetryAttempt(int nextNumber, Instant now, Instant nextRun);
 		void applyResult(JsonNode resultNode, Instant now);
+		default RevisionCompletedEvent revisionCompletedEvent(Instant now) {
+			return null;
+		}
 	}
 
 	private final class ChecklistTarget implements TargetHandle {
@@ -380,7 +463,7 @@ public class AnalysisAttemptWorker {
 		}
 
 		@Override
-		public Long submitTargetId() {
+		public Long submitPrimaryId() {
 			return checklist.getNoticeVersion().getId();
 		}
 
@@ -428,6 +511,96 @@ public class AnalysisAttemptWorker {
 		}
 	}
 
+	private final class RevisionTarget implements TargetHandle {
+		private final NoticeChange noticeChange;
+		private final Checklist targetChecklist;
+
+		private RevisionTarget(NoticeChange noticeChange, Checklist targetChecklist) {
+			this.noticeChange = noticeChange;
+			this.targetChecklist = targetChecklist;
+		}
+
+		@Override
+		public boolean isReady() {
+			return noticeChange.getComparisonStatus() == NoticeChange.ComparisonStatus.READY
+					&& targetChecklist.getStatus() == Checklist.Status.READY;
+		}
+
+		@Override
+		public Long submitPrimaryId() {
+			return noticeChange.getFromVersion().getId();
+		}
+
+		@Override
+		public Long submitSecondaryId() {
+			return noticeChange.getToVersion().getId();
+		}
+
+		@Override
+		public boolean shouldDeferSubmission() {
+			Optional<Checklist> previous = checklistRepository
+					.findByNoticeVersion_Id(noticeChange.getFromVersion().getId());
+			return previous.isPresent()
+					&& (previous.get().getStatus() == Checklist.Status.QUEUED
+							|| previous.get().getStatus() == Checklist.Status.RUNNING);
+		}
+
+		@Override
+		public String expectedResultType() {
+			return "REVISION";
+		}
+
+		@Override
+		public void markRunning(Instant now) {
+			noticeChange.markRunning();
+			targetChecklist.markRunning(now);
+		}
+
+		@Override
+		public void requeue(Instant now) {
+			noticeChange.requeue();
+			targetChecklist.requeue(now);
+		}
+
+		@Override
+		public void markFailed(FailureDetails failure, Instant now) {
+			noticeChange.markFailed(failure);
+			targetChecklist.markFailed(failure, now);
+		}
+
+		@Override
+		public Optional<AnalysisAttempt> findLatestAttempt() {
+			return analysisAttemptRepository.findFirstByNoticeChangeIdOrderByAttemptNumberDesc(noticeChange.getId());
+		}
+
+		@Override
+		public AnalysisAttempt createRetryAttempt(int nextNumber, Instant now, Instant nextRun) {
+			return AnalysisAttempt.queuedForRevision(
+					noticeChange.getId(),
+					noticeChange.getToVersion().getId(),
+					nextNumber,
+					now,
+					nextRun,
+					nextRun.plus(RevisionAnalysisService.ATTEMPT_TIMEOUT)
+			);
+		}
+
+		@Override
+		public void applyResult(JsonNode resultNode, Instant now) {
+			RevisionAnalysisResult parsed = fastApiAnalysisClient.parseRevisionResult(resultNode);
+			revisionAnalysisService.applyRevisionResult(noticeChange, targetChecklist, parsed, now);
+		}
+
+		@Override
+		public RevisionCompletedEvent revisionCompletedEvent(Instant now) {
+			return new RevisionCompletedEvent(
+					noticeChange.getToVersion().getNotice().getId(),
+					targetChecklist.getId(),
+					now
+			);
+		}
+	}
+
 	private final class ReviewTarget implements TargetHandle {
 		private final Review review;
 
@@ -441,7 +614,7 @@ public class AnalysisAttemptWorker {
 		}
 
 		@Override
-		public Long submitTargetId() {
+		public Long submitPrimaryId() {
 			return review.getId();
 		}
 
@@ -492,12 +665,16 @@ public class AnalysisAttemptWorker {
 			Long attemptId,
 			TargetKind targetKind,
 			Long targetId,
-			Long submitTargetId,
+			Long submitPrimaryId,
+			Long submitSecondaryId,
 			int attemptNumber,
 			String idempotencyKey,
 			String analysisId,
 			Action action
 	) {
+	}
+
+	private record RevisionCompletedEvent(Long noticeId, Long checklistId, Instant completedAt) {
 	}
 
 	private record ExternalOutcome(
