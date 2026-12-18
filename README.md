@@ -112,6 +112,8 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 추적 목록과 상세는 `latestVersion`을 통해 마지막으로 저장된 공고명·공식 차수·기관·마감일을 제공합니다. 최초 원본 수집 전에는 공고번호와 수집 상태를 제공합니다. 이후 버전을 수집하는 동안에는 이전에 저장된 버전도 조회할 수 있습니다. `GET /api/v1/tracked-notices/{id}/versions`에서 버전 이력과 첨부를 조회합니다.
 
+원본을 내려받을 때 첨부 목록은 조달청 첨부 전용 API(`getBidPblancListInfoAtchFileInfo02`, 업무구분 `bsnsDivCd` 물품 `1`·외자 `2`·공사 `3`·용역 `5`)에서 가져옵니다. 일반 공고 조회의 첨부 10칸(`ntceSpecDocUrl1`~`10`)에만 있는 링크도 더해 11번째 이후 첨부까지 보관하고, 첨부 행에 문서구분(`document_kind`, 예: `공고서`·`과업지시서`)과 순번(`source_sequence`)을 남깁니다. 공고문은 문서구분 `공고서` → `공고서(변환본)` → 파일명 순으로 고릅니다. 전용 API가 응답하지 않거나 목록이 불완전하면 일부만 저장하지 않고 재시도 가능한 `NOTICE_ATTACHMENT_LIST_UNAVAILABLE`로 끝내며, 전용 API에 첨부가 없으면(취소공고 등) 일반 조회 칸으로 목록을 만듭니다. 전용 API는 원본을 내려받을 때만 호출하므로 매시간 상태 확인의 호출 수는 늘지 않습니다.
+
 가져오기 결과의 `observedRevision`은 확장이 선택한 차수, `confirmedRevision`은 OpenAPI에서 확인한 차수, `collectedRevision`은 실제 원본과 함께 저장된 차수입니다. 기존 응답의 `officialRevision`은 `collectedRevision`과 같습니다. 수집 가능한 공고문을 확인할 수 없거나 원본 저장이 실패한 경우에는 이전에 저장된 버전과 실패 상태를 제공합니다.
 
 실사용 확장은 [Client의 확장 설치 안내](https://github.com/BidPatch/BidPatch-Client/pull/9)에 따라 `dist`를 로드하고 이 Spring을 바라보게 빌드합니다. 현재 진행 중인 공개 공고로 등록을 검증하고, 종료된 공고에서는 추적 목록이 추가되지 않는지 확인합니다.
@@ -129,7 +131,7 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 ## 정정공고 정기 모니터링
 
-`NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`) 전체를 매시간(`bidpatch.revision-monitor.cron`, 기본 `0 0 * * * *`, `Asia/Seoul`) 공고당 1회씩 확인합니다. 공식 차수·메타데이터 변경이 감지되거나 정기 실물 검증 주기(평소 7일 · 마감 24시간 이내 공고는 24시간)가 경과해 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
+`NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`) 전체를 매시간(`bidpatch.revision-monitor.cron`, 기본 `0 0 * * * *`, `Asia/Seoul`) 공고당 1회씩 확인합니다. 공식 차수·메타데이터 변경이 감지되거나 정기 실물 검증 주기(평소 7일 · 마감 24시간 이내 공고는 24시간)가 경과해 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. 원본을 다시 받았는데 파일과 주요 값이 그대로면 새 버전을 만들지 않고 최신 버전의 메타데이터 지문(`source_metadata_hash`)만 갱신해, 파일과 무관한 값(`chgDt` 등)만 바뀐 공고를 다음 확인에서 다시 받지 않습니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
 
 ## 차수별 사용자 제출 완료 표시
 
