@@ -1,0 +1,211 @@
+package com.bidpatch.server.mail.outbox;
+
+import com.bidpatch.server.mail.EmailDeliveryException;
+import com.bidpatch.server.mail.EmailMessage;
+import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.tracking.domain.TrackedNotice;
+import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
+import com.bidpatch.server.user.domain.User;
+import com.bidpatch.server.user.repository.UserRepository;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * {@code email_outbox}의 메일을 보낸다. 짧은 트랜잭션에서 행을 점유하고, SMTP 전송은 트랜잭션 밖에서 한다.
+ * 전송 성공 뒤 결과 저장 전에 서버가 멈추면 점유가 만료된 뒤 한 번 더 보낼 수 있다(최소 1회 전달).
+ */
+@Component
+public class EmailOutboxWorker {
+
+	private static final Logger log = LoggerFactory.getLogger(EmailOutboxWorker.class);
+
+	static final int BATCH_SIZE = 10;
+	static final Duration LOCK_DURATION = Duration.ofMinutes(5);
+	static final Duration RETENTION = Duration.ofDays(30);
+	private static final List<Duration> BACKOFF = List.of(
+			Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15), Duration.ofHours(1));
+
+	private final EmailOutboxRepository outboxRepository;
+	private final UserRepository userRepository;
+	private final TrackedNoticeRepository trackedNoticeRepository;
+	private final EmailSender emailSender;
+	private final TransactionTemplate transactions;
+	private final Clock clock;
+	private final boolean enabled;
+	private final int maxAttempts;
+
+	@Autowired
+	public EmailOutboxWorker(
+			EmailOutboxRepository outboxRepository,
+			UserRepository userRepository,
+			TrackedNoticeRepository trackedNoticeRepository,
+			EmailSender emailSender,
+			PlatformTransactionManager transactionManager,
+			@Value("${bidpatch.mail.outbox.enabled:true}") boolean enabled,
+			@Value("${bidpatch.mail.outbox.max-attempts:5}") int maxAttempts
+	) {
+		this(outboxRepository, userRepository, trackedNoticeRepository, emailSender, transactionManager,
+				Clock.systemUTC(), enabled, maxAttempts);
+	}
+
+	EmailOutboxWorker(
+			EmailOutboxRepository outboxRepository,
+			UserRepository userRepository,
+			TrackedNoticeRepository trackedNoticeRepository,
+			EmailSender emailSender,
+			PlatformTransactionManager transactionManager,
+			Clock clock,
+			boolean enabled,
+			int maxAttempts
+	) {
+		this.outboxRepository = outboxRepository;
+		this.userRepository = userRepository;
+		this.trackedNoticeRepository = trackedNoticeRepository;
+		this.emailSender = emailSender;
+		this.transactions = new TransactionTemplate(transactionManager);
+		this.clock = clock;
+		this.enabled = enabled;
+		this.maxAttempts = Math.max(1, maxAttempts);
+	}
+
+	@Scheduled(fixedDelayString = "${bidpatch.mail.outbox.poll-delay-ms:5000}",
+			initialDelayString = "${bidpatch.mail.outbox.poll-delay-ms:5000}")
+	public void poll() {
+		if (!enabled) {
+			return;
+		}
+		try {
+			processBatch();
+		} catch (RuntimeException exception) {
+			log.warn("메일 대기열 처리에 실패했습니다", exception);
+		}
+	}
+
+	@Scheduled(cron = "${bidpatch.mail.outbox.cleanup-cron:0 30 4 * * *}", zone = "Asia/Seoul")
+	public void cleanupScheduled() {
+		if (!enabled) {
+			return;
+		}
+		cleanup();
+	}
+
+	/** 보낼 차례가 된 메일을 최대 {@value #BATCH_SIZE}건 보내고 처리한 건수를 돌려준다. */
+	public int processBatch() {
+		Instant now = clock.instant();
+		List<Long> claimed = transactions.execute(status -> {
+			List<Long> ids = new ArrayList<>();
+			for (EmailOutbox outbox : outboxRepository.lockDue(now, BATCH_SIZE)) {
+				outbox.claim(now, now.plus(LOCK_DURATION));
+				ids.add(outbox.getId());
+			}
+			return ids;
+		});
+		if (claimed == null) {
+			return 0;
+		}
+		for (Long id : claimed) {
+			deliver(id);
+		}
+		return claimed.size();
+	}
+
+	public int cleanup() {
+		Instant before = clock.instant().minus(RETENTION);
+		Integer deleted = transactions.execute(status -> outboxRepository.deleteFinishedBefore(
+				List.of(EmailOutbox.Status.SENT, EmailOutbox.Status.SKIPPED, EmailOutbox.Status.FAILED), before));
+		return deleted == null ? 0 : deleted;
+	}
+
+	private void deliver(Long id) {
+		Optional<EmailOutbox> loaded = outboxRepository.findById(id);
+		if (loaded.isEmpty()) {
+			return;
+		}
+		EmailOutbox outbox = loaded.get();
+		String skipReason = skipReason(outbox, clock.instant());
+		if (skipReason != null) {
+			finish(id, row -> row.markSkipped(clock.instant(), skipReason));
+			return;
+		}
+		try {
+			emailSender.send(new EmailMessage(
+					outbox.getRecipientEmail(), outbox.getSubject(), outbox.getTextBody(), outbox.getHtmlBody()));
+		} catch (EmailDeliveryException exception) {
+			String error = describe(exception);
+			int attempts = outbox.getAttemptCount();
+			Instant failedAt = clock.instant();
+			if (attempts >= maxAttempts) {
+				log.warn("메일 발송을 포기했습니다 (outboxId={}, attempts={}, error={})", id, attempts, error);
+				finish(id, row -> row.markFailed(failedAt, error));
+			} else {
+				Instant next = failedAt.plus(backoff(attempts));
+				log.info("메일 발송에 실패해 다시 시도합니다 (outboxId={}, attempts={}, next={})", id, attempts, next);
+				finish(id, row -> row.markRetry(failedAt, next, error));
+			}
+			return;
+		}
+		finish(id, row -> row.markSent(clock.instant()));
+	}
+
+	private String skipReason(EmailOutbox outbox, Instant now) {
+		if (outbox.getExpiresAt() != null && !outbox.getExpiresAt().isAfter(now)) {
+			return "EXPIRED";
+		}
+		Optional<User> user = userRepository.findById(outbox.getUserId());
+		if (user.isEmpty()) {
+			return "USER_NOT_FOUND";
+		}
+		if (!EmailOutboxService.canReceive(user.get())) {
+			return "NOTIFICATIONS_DISABLED";
+		}
+		if (outbox.getTrackedNoticeId() != null) {
+			Optional<TrackedNotice> tracked = trackedNoticeRepository.findById(outbox.getTrackedNoticeId());
+			if (tracked.isEmpty() || tracked.get().getUntrackedAt() != null) {
+				return "UNTRACKED";
+			}
+		}
+		return null;
+	}
+
+	private void finish(Long id, Consumer<EmailOutbox> update) {
+		transactions.executeWithoutResult(status -> outboxRepository.findById(id).ifPresent(row -> {
+			if (row.getStatus() == EmailOutbox.Status.SENDING) {
+				update.accept(row);
+			}
+		}));
+	}
+
+	static Duration backoff(int attempts) {
+		int index = Math.min(Math.max(attempts, 1), BACKOFF.size()) - 1;
+		return BACKOFF.get(index);
+	}
+
+	/** 메일 주소나 본문이 섞이지 않도록 예외 종류만 남긴다. */
+	private static String describe(Throwable exception) {
+		StringBuilder classes = new StringBuilder();
+		Throwable current = exception;
+		int depth = 0;
+		while (current != null && depth < 4) {
+			if (depth > 0) {
+				classes.append(" <- ");
+			}
+			classes.append(current.getClass().getSimpleName());
+			current = current.getCause();
+			depth++;
+		}
+		return classes.toString();
+	}
+}
