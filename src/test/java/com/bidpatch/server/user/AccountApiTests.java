@@ -1,5 +1,6 @@
 package com.bidpatch.server.user;
 
+import com.bidpatch.server.mail.EmailSender;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.repository.UserRepository;
 import com.bidpatch.server.user.web.AuthCookieSupport;
@@ -14,6 +15,7 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -72,6 +74,9 @@ class AccountApiTests {
 	@Autowired
 	TransactionTemplate transactions;
 
+	@MockitoBean
+	EmailSender emailSender;
+
 	@Autowired
 	DataSource dataSource;
 
@@ -90,9 +95,10 @@ class AccountApiTests {
 			assertThat(tooShort.statusCode()).isEqualTo(400);
 			assertThat(json.readTree(tooShort.body()).path("code").stringValue()).isEqualTo("INVALID_REQUEST");
 
+			String verificationToken = verificationToken(email);
 			HttpResponse<String> signup = send("/auth/signup", "POST", """
-					{"name":"테스트","email":" %s ","password":"%s"}
-					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password), null, null);
+					{"name":"테스트","email":" %s ","password":"%s","verificationToken":"%s"}
+					""".formatted(email.toUpperCase(java.util.Locale.ROOT), password, verificationToken), null, null);
 			assertThat(signup.statusCode()).isEqualTo(201);
 			JsonNode signedUpUser = json.readTree(signup.body()).path("user");
 			String id = signedUpUser.path("id").stringValue();
@@ -100,8 +106,7 @@ class AccountApiTests {
 			redisKey = "bidpatch:auth:" + id;
 			assertThat(signedUpUser.path("name").stringValue()).isEqualTo("테스트");
 			assertThat(signedUpUser.path("email").stringValue()).isEqualTo(email);
-			assertThat(signedUpUser.has("emailVerifiedAt")).isTrue();
-			assertThat(signedUpUser.path("emailVerifiedAt").isNull()).isTrue();
+			assertThat(signedUpUser.path("emailVerifiedAt").stringValue()).isNotBlank();
 
 			HttpResponse<String> duplicate = send("/auth/signup", "POST",
 					"{\"name\":\"dup\",\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
@@ -325,6 +330,17 @@ class AccountApiTests {
 	private HttpResponse<String> sendWeb(String path, String method, String body, String token, String origin,
 			String cookie) throws Exception {
 		return send(path, method, body, token, origin, AuthCookieSupport.WEB_CLIENT_VALUE, cookie);
+	}
+
+	private String verificationToken(String email) throws Exception {
+		HttpResponse<String> requested = send("/auth/email-verifications", "POST",
+				"{\"email\":\"" + email + "\"}", null, null);
+		assertThat(requested.statusCode()).isEqualTo(202);
+		String code = EmailVerificationTestSupport.lastCodeSentTo(emailSender, email);
+		HttpResponse<String> verified = send("/auth/email-verifications/verify", "POST",
+				"{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}", null, null);
+		assertThat(verified.statusCode()).isEqualTo(200);
+		return json.readTree(verified.body()).path("verificationToken").stringValue();
 	}
 
 	private HttpResponse<String> me(String access) throws Exception {

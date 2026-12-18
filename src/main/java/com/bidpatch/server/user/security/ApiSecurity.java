@@ -40,7 +40,8 @@ class ApiSecurity {
 				.sessionManagement(config -> config.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(config -> config
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/signup", "/api/v1/auth/login",
-								"/api/v1/auth/refresh").permitAll()
+								"/api/v1/auth/refresh", "/api/v1/auth/email-verifications",
+								"/api/v1/auth/email-verifications/verify").permitAll()
 						.anyRequest().authenticated())
 				.oauth2ResourceServer(config -> config
 						.jwt(jwt -> jwt.decoder(jwtTokens::decodeAccess).jwtAuthenticationConverter(token -> {

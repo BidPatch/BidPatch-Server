@@ -1,5 +1,9 @@
 package com.bidpatch.server.user.controller;
 
+import com.bidpatch.server.user.dto.EmailVerificationConfirmRequest;
+import com.bidpatch.server.user.dto.EmailVerificationRequest;
+import com.bidpatch.server.user.dto.EmailVerificationResponse;
+import com.bidpatch.server.user.dto.EmailVerificationTokenResponse;
 import com.bidpatch.server.user.dto.LoginRequest;
 import com.bidpatch.server.user.dto.LoginResponse;
 import com.bidpatch.server.user.dto.MeResponse;
@@ -10,6 +14,7 @@ import com.bidpatch.server.user.dto.SignupResponse;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
+import com.bidpatch.server.user.service.EmailVerificationService;
 import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
 import com.bidpatch.server.user.web.AuthCookieSupport;
@@ -35,7 +40,22 @@ import java.util.Optional;
 class UserController {
 
 	private final UserService userService;
+	private final EmailVerificationService emailVerificationService;
 	private final AuthCookieSupport authCookieSupport;
+
+	@PostMapping("/auth/email-verifications")
+	ResponseEntity<EmailVerificationResponse> requestEmailVerification(@RequestBody EmailVerificationRequest request,
+			HttpServletRequest servletRequest) {
+		EmailVerificationResponse response = emailVerificationService.requestCode(request.email(),
+				servletRequest.getRemoteAddr());
+		return ResponseEntity.status(HttpStatus.ACCEPTED).cacheControl(CacheControl.noStore()).body(response);
+	}
+
+	@PostMapping("/auth/email-verifications/verify")
+	ResponseEntity<EmailVerificationTokenResponse> verifyEmail(@RequestBody EmailVerificationConfirmRequest request) {
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+				.body(emailVerificationService.verifyCode(request.email(), request.code()));
+	}
 
 	@PostMapping("/auth/signup")
 	@ResponseStatus(HttpStatus.CREATED)
