@@ -184,6 +184,35 @@ public class AnalysisAttempt {
 		);
 	}
 
+	public static AnalysisAttempt queuedForRevision(
+			Long noticeChangeId,
+			Long toVersionId,
+			int attemptNumber,
+			Instant now,
+			Instant nextRunAt,
+			Instant expiresAt
+	) {
+		Objects.requireNonNull(noticeChangeId, "noticeChangeId");
+		Objects.requireNonNull(toVersionId, "toVersionId");
+		if (attemptNumber <= 0) {
+			throw new IllegalArgumentException("attemptNumber must be positive");
+		}
+		String key = "analysis:revision:" + toVersionId + ":" + attemptNumber;
+		return new AnalysisAttempt(
+				null,
+				noticeChangeId,
+				null,
+				attemptNumber,
+				key,
+				null,
+				Status.QUEUED,
+				Objects.requireNonNull(nextRunAt, "nextRunAt"),
+				Objects.requireNonNull(expiresAt, "expiresAt"),
+				null,
+				Objects.requireNonNull(now, "now")
+		);
+	}
+
 	public void leaseUntil(Instant leaseUntil) {
 		this.nextRunAt = Objects.requireNonNull(leaseUntil, "leaseUntil");
 	}

@@ -9,6 +9,7 @@ import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
 import java.io.IOException;
 import java.net.URI;
 import java.util.concurrent.atomic.AtomicReference;
@@ -109,6 +110,94 @@ class FastApiAnalysisClientTest {
 		assertThat(parsed.items().getFirst().nextAction()).isNull();
 		assertThat(parsed.items().getFirst().documentEvidence()).hasSize(1);
 		assertThat(parsed.items().getFirst().documentEvidence().getFirst().documentId()).isEqualTo("501");
+	}
+
+	@Test
+	void submitsRevisionAndParsesSucceededResult() {
+		AtomicReference<String> capturedKey = new AtomicReference<>();
+		AtomicReference<String> capturedBody = new AtomicReference<>();
+
+		FastApiAnalysisClient submitClient = new FastApiAnalysisClient("http://127.0.0.1:8000", "svc-token",
+				(method, uri, token, key, body) -> {
+					capturedKey.set(key);
+					capturedBody.set(body);
+					return new RawResponse(202, "{\"analysisId\":\"ana_chg_01\",\"status\":\"QUEUED\"}");
+				});
+
+		AcceptedAnalysisResponse accepted = submitClient.submitRevision(10L, 11L, "analysis:revision:11:1");
+		assertThat(accepted.analysisId()).isEqualTo("ana_chg_01");
+		assertThat(capturedKey.get()).isEqualTo("analysis:revision:11:1");
+		assertThat(capturedBody.get())
+				.contains("\"type\":\"REVISION\"")
+				.contains("\"fromVersionId\":\"10\"")
+				.contains("\"toVersionId\":\"11\"");
+
+		String pollBody = """
+				{
+				  "analysisId": "ana_chg_01",
+				  "type": "REVISION",
+				  "status": "SUCCEEDED",
+				  "result": {
+				    "fromVersionId": "10",
+				    "toVersionId": "11",
+				    "changes": [
+				      {
+				        "category": "REQUIREMENT",
+				        "kind": "UPDATED",
+				        "summary": "실적 요건이 1건에서 2건으로 변경됐다.",
+				        "beforeEvidence": [
+				          {"noticeVersionId": "10", "attachmentId": "20", "location": "3쪽", "excerpt": "실적 1건"}
+				        ],
+				        "afterEvidence": [
+				          {"noticeVersionId": "11", "attachmentId": "21", "location": "3쪽", "excerpt": "실적 2건"}
+				        ],
+				        "previousItemIds": ["101"],
+				        "newItemPositions": [1]
+				      }
+				    ],
+				    "checklistItems": [
+				      {
+				        "title": "유사 사업 실적 제출",
+				        "applicability": "입찰 참가자 공통",
+				        "requiredDocuments": ["실적증명서"],
+				        "criteria": "유사 사업 실적 2건",
+				        "dueAt": "2026-12-20T09:00:00Z",
+				        "submissionMethod": "나라장터 전자제출",
+				        "evidence": [
+				          {"noticeVersionId": "11", "attachmentId": "21", "location": "3쪽", "excerpt": "실적 2건"}
+				        ],
+				        "position": 1,
+				        "previousItemId": "101"
+				      }
+				    ],
+				    "submissionUnits": [
+				      {
+				        "unitCode": "PRICE_BID",
+				        "label": "가격입찰서",
+				        "applicability": null,
+				        "evidence": [
+				          {"noticeVersionId": "11", "attachmentId": null, "location": "공고문", "excerpt": "가격입찰서"}
+				        ]
+				      }
+				    ]
+				  },
+				  "failure": null
+				}
+				""";
+		FastApiAnalysisClient pollClient = new FastApiAnalysisClient("http://127.0.0.1:8000", "svc-token",
+				(m, u, t, k, b) -> new RawResponse(200, pollBody));
+		AnalysisStatusResponse polled = pollClient.getAnalysis("ana_chg_01");
+		RevisionAnalysisResult parsed = pollClient.parseRevisionResult(polled.result());
+
+		assertThat(parsed.fromVersionId()).isEqualTo("10");
+		assertThat(parsed.toVersionId()).isEqualTo("11");
+		assertThat(parsed.changes()).hasSize(1);
+		assertThat(parsed.changes().getFirst().category()).isEqualTo("REQUIREMENT");
+		assertThat(parsed.changes().getFirst().previousItemIds()).containsExactly("101");
+		assertThat(parsed.changes().getFirst().newItemPositions()).containsExactly(1);
+		assertThat(parsed.checklistItems()).hasSize(1);
+		assertThat(parsed.checklistItems().getFirst().previousItemId()).isEqualTo("101");
+		assertThat(parsed.submissionUnits()).hasSize(1);
 	}
 
 	@Test

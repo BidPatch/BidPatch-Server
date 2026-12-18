@@ -5,8 +5,10 @@ import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
 import com.bidpatch.server.analysis.dto.SubmitDocumentReviewRequest;
 import com.bidpatch.server.analysis.dto.SubmitInitialChecklistRequest;
+import com.bidpatch.server.analysis.dto.SubmitRevisionRequest;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import java.io.IOException;
 import java.net.URI;
@@ -62,6 +64,10 @@ public class FastApiAnalysisClient {
 
 	public AcceptedAnalysisResponse submitDocumentReview(Long reviewId, String idempotencyKey) {
 		return submitAnalysis(SubmitDocumentReviewRequest.forReview(reviewId), idempotencyKey);
+	}
+
+	public AcceptedAnalysisResponse submitRevision(Long fromVersionId, Long toVersionId, String idempotencyKey) {
+		return submitAnalysis(SubmitRevisionRequest.forVersions(fromVersionId, toVersionId), idempotencyKey);
 	}
 
 	private AcceptedAnalysisResponse submitAnalysis(Object requestPayload, String idempotencyKey) {
@@ -121,6 +127,10 @@ public class FastApiAnalysisClient {
 
 	public DocumentReviewAnalysisResult parseDocumentReviewResult(JsonNode resultNode) {
 		return parseResult(resultNode, DocumentReviewAnalysisResult.class, "서류 검토");
+	}
+
+	public RevisionAnalysisResult parseRevisionResult(JsonNode resultNode) {
+		return parseResult(resultNode, RevisionAnalysisResult.class, "정정 비교");
 	}
 
 	private <T> T parseResult(JsonNode resultNode, Class<T> resultType, String label) {

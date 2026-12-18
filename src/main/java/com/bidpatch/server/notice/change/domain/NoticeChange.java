@@ -77,6 +77,37 @@ public class NoticeChange {
 		this.failure = failure;
 	}
 
+	public static NoticeChange queued(NoticeVersion fromVersion, NoticeVersion toVersion, Instant detectedAt) {
+		return new NoticeChange(fromVersion, toVersion, detectedAt, ComparisonStatus.QUEUED, null, null);
+	}
+
+	public void markRunning() {
+		if (this.comparisonStatus == ComparisonStatus.QUEUED) {
+			this.comparisonStatus = ComparisonStatus.RUNNING;
+			this.failure = null;
+		}
+	}
+
+	public void requeue() {
+		if (this.comparisonStatus != ComparisonStatus.READY) {
+			this.comparisonStatus = ComparisonStatus.QUEUED;
+			this.failure = null;
+		}
+	}
+
+	public void markReady(List<ChangeItem> changes) {
+		Objects.requireNonNull(changes, "changes");
+		this.comparisonStatus = ComparisonStatus.READY;
+		this.changes = List.copyOf(changes);
+		this.failure = null;
+	}
+
+	public void markFailed(FailureDetails failure) {
+		Objects.requireNonNull(failure, "failure");
+		this.comparisonStatus = ComparisonStatus.FAILED;
+		this.failure = failure;
+	}
+
 	public Long getId() {
 		return id;
 	}
