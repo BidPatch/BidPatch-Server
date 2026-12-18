@@ -14,6 +14,7 @@ import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.Download;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -368,6 +369,27 @@ class NoticeOriginalCollectorTest {
 
 		assertEquals("NOTICE_ORIGINAL_TOO_LARGE", error.code());
 		assertFalse(error.retryable());
+	}
+
+	@Test
+	void acceptsZipAttachmentsWhoseEntryNamesUseTheLegacyKoreanEncoding() throws IOException {
+		ByteArrayOutputStream legacy = new ByteArrayOutputStream();
+		try (ZipOutputStream zip = new ZipOutputStream(legacy, Charset.forName("MS949"))) {
+			zip.putNextEntry(new ZipEntry("청렴계약 이행각서.hwp"));
+			zip.write(bytes("fixture"));
+			zip.closeEntry();
+		}
+		byte[] archive = legacy.toByteArray();
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) ->
+				URI.create(BODY).equals(source) ? ok(PDF) : ok(archive));
+
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"청렴계약.zip"}
+				""".formatted(BODY, RFP)));
+
+		assertTrue(result.attachments().get(1).storageKey().endsWith(".zip"));
+		assertArrayEquals(archive, Files.readAllBytes(directory.resolve(result.attachments().get(1).storageKey())));
 	}
 
 	private static G2bNoticeSnapshot snapshot(String revision, String sourceUrl, String metadata) {

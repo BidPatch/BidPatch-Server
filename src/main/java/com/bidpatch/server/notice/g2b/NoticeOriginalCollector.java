@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -54,6 +55,7 @@ public class NoticeOriginalCollector {
 	private static final String NOTICE_DOCUMENT_KIND = "공고서";
 	private static final String CONVERTED_NOTICE_DOCUMENT_KIND = "공고서(변환본)";
 	private static final int MAX_DOCUMENT_KIND_LENGTH = 50;
+	private static final Charset LEGACY_KOREAN_ZIP_CHARSET = Charset.forName("MS949");
 
 	private final JsonMapper mapper = JsonMapper.builder().build();
 	private final Path root;
@@ -350,12 +352,23 @@ public class NoticeOriginalCollector {
 			case "odt", "ods", "odp" -> "content.xml";
 			default -> null;
 		};
-		try (ZipFile zip = new ZipFile(file.toFile())) {
+		try {
+			verifyEntries(file, requiredEntry, StandardCharsets.UTF_8);
+		} catch (ZipException exception) {
+			// Archives made by Korean Windows tools store entry names in CP949 without the UTF-8 flag.
+			try {
+				verifyEntries(file, requiredEntry, LEGACY_KOREAN_ZIP_CHARSET);
+			} catch (ZipException legacy) {
+				throw invalidArchive();
+			}
+		}
+	}
+
+	private static void verifyEntries(Path file, String requiredEntry, Charset charset) throws IOException {
+		try (ZipFile zip = new ZipFile(file.toFile(), charset)) {
 			if (zip.size() == 0 || requiredEntry != null && zip.getEntry(requiredEntry) == null) {
 				throw invalidArchive();
 			}
-		} catch (ZipException exception) {
-			throw invalidArchive();
 		}
 	}
 
