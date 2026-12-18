@@ -45,6 +45,11 @@ public class Review {
 	@Column(name = "status", nullable = false, length = 32)
 	private Status status;
 
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(name = "trigger_source", nullable = true, length = 24)
+	private TriggerSource triggerSource;
+
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "failure", nullable = true)
 	private FailureDetails failure;
@@ -81,10 +86,26 @@ public class Review {
 			Instant updatedAt,
 			Instant completedAt
 	) {
+		this(trackedNoticeId, checklistId, documentSetHash, status, TriggerSource.MANUAL,
+				failure, createdAt, updatedAt, completedAt);
+	}
+
+	public Review(
+			Long trackedNoticeId,
+			Long checklistId,
+			String documentSetHash,
+			Status status,
+			TriggerSource triggerSource,
+			FailureDetails failure,
+			Instant createdAt,
+			Instant updatedAt,
+			Instant completedAt
+	) {
 		this.trackedNoticeId = Objects.requireNonNull(trackedNoticeId, "trackedNoticeId");
 		this.checklistId = Objects.requireNonNull(checklistId, "checklistId");
 		this.documentSetHash = Objects.requireNonNull(documentSetHash, "documentSetHash");
 		this.status = Objects.requireNonNull(status, "status");
+		this.triggerSource = triggerSource == null ? TriggerSource.MANUAL : triggerSource;
 		this.failure = failure;
 		this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
 		this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
@@ -92,7 +113,22 @@ public class Review {
 	}
 
 	public static Review queued(Long trackedNoticeId, Long checklistId, String documentSetHash, Instant now) {
-		return new Review(trackedNoticeId, checklistId, documentSetHash, Status.QUEUED, null, now, now, null);
+		return queued(trackedNoticeId, checklistId, documentSetHash, TriggerSource.MANUAL, now);
+	}
+
+	public static Review queued(
+			Long trackedNoticeId,
+			Long checklistId,
+			String documentSetHash,
+			TriggerSource triggerSource,
+			Instant now
+	) {
+		return new Review(trackedNoticeId, checklistId, documentSetHash, Status.QUEUED, triggerSource,
+				null, now, now, null);
+	}
+
+	public void updateTriggerSource(TriggerSource triggerSource) {
+		this.triggerSource = triggerSource == null ? TriggerSource.MANUAL : triggerSource;
 	}
 
 	public void markRunning(Instant now) {
@@ -151,6 +187,10 @@ public class Review {
 		return status;
 	}
 
+	public TriggerSource getTriggerSource() {
+		return triggerSource == null ? TriggerSource.MANUAL : triggerSource;
+	}
+
 	public FailureDetails getFailure() {
 		return failure;
 	}
@@ -169,5 +209,9 @@ public class Review {
 
 	public enum Status {
 		QUEUED, RUNNING, READY, FAILED
+	}
+
+	public enum TriggerSource {
+		MANUAL, AUTO_REVISION
 	}
 }

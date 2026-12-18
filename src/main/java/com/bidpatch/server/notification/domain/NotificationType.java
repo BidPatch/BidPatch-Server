@@ -1,0 +1,13 @@
+package com.bidpatch.server.notification.domain;
+
+public enum NotificationType {
+	CHECKLIST_READY,
+	CHECKLIST_FAILED,
+	REVISION_READY,
+	REVISION_FAILED,
+	REVIEW_READY,
+	AUTO_REVIEW_READY,
+	AUTO_REVIEW_ACTION_REQUIRED,
+	REVIEW_FAILED,
+	COLLECTION_FAILED
+}

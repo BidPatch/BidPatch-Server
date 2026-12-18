@@ -9,4 +9,6 @@ public interface ChecklistItemRepository extends JpaRepository<ChecklistItem, Lo
 	List<ChecklistItem> findByChecklist_IdOrderByPositionAsc(Long checklistId);
 
 	boolean existsByChecklist_Id(Long checklistId);
+
+	long countByChecklist_Id(Long checklistId);
 }

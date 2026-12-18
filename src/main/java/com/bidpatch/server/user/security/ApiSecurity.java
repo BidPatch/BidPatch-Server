@@ -26,7 +26,7 @@ class ApiSecurity {
 			RedisTokenRepository redisTokenRepository, AuthCookieSupport authCookieSupport) throws Exception {
 		CorsConfiguration cors = new CorsConfiguration();
 		cors.setAllowedOrigins(authCookieSupport.allowedOrigins());
-		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+		cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", AuthCookieSupport.CLIENT_HEADER));
 		cors.setAllowCredentials(true);
 		UrlBasedCorsConfigurationSource corsSource = new UrlBasedCorsConfigurationSource();
