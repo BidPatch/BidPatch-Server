@@ -48,8 +48,8 @@ class NotificationTypeConstraintMigrationTests {
 				+ "check (`type` in ('CHECKLIST_READY','CHECKLIST_FAILED','REVISION_READY','REVISION_FAILED',"
 				+ "'REVIEW_READY','AUTO_REVIEW_READY','AUTO_REVIEW_ACTION_REQUIRED','REVIEW_FAILED','COLLECTION_FAILED'))");
 
-		migration.migrate();
-		migration.migrate();
+		assertThat(migration.migrate()).isTrue();
+		assertThat(migration.migrate()).isFalse();
 
 		List<String> names = jdbc.queryForList("""
 				select cc.constraint_name from information_schema.table_constraints tc

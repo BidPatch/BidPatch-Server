@@ -48,7 +48,8 @@ public class NotificationTypeConstraintMigration implements ApplicationRunner {
 		}
 	}
 
-	void migrate() {
+	/** 제약을 바꿨으면 {@code true}. */
+	boolean migrate() {
 		List<String> types = Arrays.stream(NotificationType.values()).map(Enum::name).toList();
 		List<java.util.Map<String, Object>> checks = jdbc.queryForList("""
 				select cc.constraint_name as name, cc.check_clause as clause
@@ -59,9 +60,11 @@ public class NotificationTypeConstraintMigration implements ApplicationRunner {
 					and tc.constraint_type = 'CHECK'
 				""");
 		boolean upToDate = false;
+		boolean changed = false;
 		for (java.util.Map<String, Object> check : checks) {
 			String name = String.valueOf(check.get("name"));
-			String clause = String.valueOf(check.get("clause"));
+			// MySQL은 check_clause의 따옴표를 \' 로 저장한다.
+			String clause = String.valueOf(check.get("clause")).replace("\\'", "'");
 			if (!clause.contains("`type`")) {
 				continue;
 			}
@@ -72,6 +75,7 @@ public class NotificationTypeConstraintMigration implements ApplicationRunner {
 			}
 			if (!complete) {
 				jdbc.execute("alter table notifications drop check `" + name.replace("`", "") + "`");
+				changed = true;
 				log.info("notifications.type의 오래된 CHECK 제약 {}를 지웠습니다", name);
 			} else {
 				upToDate = true;
@@ -82,7 +86,9 @@ public class NotificationTypeConstraintMigration implements ApplicationRunner {
 			jdbc.execute("alter table notifications add constraint " + CONSTRAINT_NAME
 					+ " check (`type` in (" + allowed + "))");
 			log.info("notifications.type CHECK 제약을 현재 알림 종류 {}개로 맞췄습니다", types.size());
+			changed = true;
 		}
+		return changed;
 	}
 
 	private boolean isMySql() throws java.sql.SQLException {
