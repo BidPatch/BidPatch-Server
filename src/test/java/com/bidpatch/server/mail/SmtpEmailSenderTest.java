@@ -43,6 +43,23 @@ class SmtpEmailSenderTest {
 		assertThat(sent.getAllRecipients()).extracting(Address::toString).containsExactly("user@example.com");
 		assertThat(sent.getSubject()).isEqualTo("[BidPatch] 이메일 인증코드 042917");
 		assertThat(sent.getContentType()).startsWith("multipart/");
+		java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
+		sent.writeTo(raw);
+		String mime = raw.toString(java.nio.charset.StandardCharsets.US_ASCII);
+		assertThat(mime).contains("multipart/related", "Content-ID: <bidpatch-mark>", "image/png");
+	}
+
+	@Test
+	void doesNotAttachLogoWhenHtmlDoesNotReferenceIt() throws Exception {
+		sender.send(new EmailMessage("user@example.com", "subject", "body", "<p>plain</p>"));
+
+		ArgumentCaptor<MimeMessage> captor = ArgumentCaptor.forClass(MimeMessage.class);
+		verify(javaMailSender).send(captor.capture());
+		MimeMessage sent = captor.getValue();
+		sent.saveChanges();
+		java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
+		sent.writeTo(raw);
+		assertThat(raw.toString(java.nio.charset.StandardCharsets.US_ASCII)).doesNotContain("Content-ID");
 	}
 
 	@Test

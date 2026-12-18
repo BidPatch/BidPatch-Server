@@ -2,6 +2,7 @@ package com.bidpatch.server.mail;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -10,6 +11,8 @@ import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 
 class SmtpEmailSender implements EmailSender {
+
+	private static final ClassPathResource LOGO = new ClassPathResource(EmailLayout.LOGO_PATH);
 
 	private final JavaMailSender javaMailSender;
 	private final String from;
@@ -32,6 +35,9 @@ class SmtpEmailSender implements EmailSender {
 			helper.setSubject(message.subject());
 			if (multipart) {
 				helper.setText(message.textBody(), message.htmlBody());
+				if (message.htmlBody().contains("cid:" + EmailLayout.LOGO_CID)) {
+					helper.addInline(EmailLayout.LOGO_CID, LOGO, "image/png");
+				}
 			} else {
 				helper.setText(message.textBody());
 			}

@@ -79,7 +79,6 @@ public final class NotificationEmailTemplates {
 		StringBuilder html = new StringBuilder();
 		String heading = "추적 중인 공고의 마감이 24시간 안으로 다가왔습니다.";
 		text.append(heading).append("\n\n");
-		html.append(open()).append(p(heading));
 		appendNotice(text, html, mail.noticeTitle(), mail.noticeNumber());
 		html.append("<ul style=\"padding-left:20px;margin:8px 0\">");
 		for (DeadlineLine line : deadlines) {
@@ -123,7 +122,7 @@ public final class NotificationEmailTemplates {
 			html.append(p(unknown));
 		}
 		appendLink(text, html, "제출 현황 확인하기", mail.link());
-		return finish(subject, text, html);
+		return finish(subject, text, html, EmailLayout.Tone.URGENT, "마감 임박", heading);
 	}
 
 	public static RenderedEmail revisionReady(RevisionReady mail) {
@@ -133,7 +132,6 @@ public final class NotificationEmailTemplates {
 		StringBuilder html = new StringBuilder();
 		String heading = "추적 중인 공고에 정정공고" + revision + "가 반영되었습니다.";
 		text.append(heading).append("\n\n");
-		html.append(open()).append(p(heading));
 		appendNotice(text, html, mail.noticeTitle(), mail.noticeNumber());
 		text.append("변경 ").append(mail.changeCount()).append("건\n");
 		html.append(p("변경 " + mail.changeCount() + "건"));
@@ -158,7 +156,7 @@ public final class NotificationEmailTemplates {
 			html.append(p(review));
 		}
 		appendLink(text, html, "정정 내용 확인하기", mail.link());
-		return finish(subject, text, html);
+		return finish(subject, text, html, EmailLayout.Tone.BRAND, "정정공고", heading);
 	}
 
 	public static RenderedEmail autoReviewActionRequired(AutoReviewActionRequired mail) {
@@ -167,9 +165,10 @@ public final class NotificationEmailTemplates {
 				+ shorten(mail.noticeTitle(), TITLE_LIMIT);
 		StringBuilder text = new StringBuilder();
 		StringBuilder html = new StringBuilder();
-		String heading = "정정공고에 맞춰 올려 둔 서류를 다시 검토했고, 보완이 필요한 항목이 있습니다.";
-		text.append(heading).append("\n\n");
-		html.append(open()).append(p(heading));
+		String heading = "정정 후 서류 보완이 필요합니다";
+		String intro = "정정공고에 맞춰 올려 둔 서류를 다시 검토했고, 보완이 필요한 항목이 있습니다.";
+		text.append(intro).append("\n\n");
+		html.append(p(intro));
 		appendNotice(text, html, mail.noticeTitle(), mail.noticeNumber());
 		String counts = "보완 필요 " + mail.needsUpdate() + "건 · 미확인 " + mail.missing() + "건 · 확인 필요 "
 				+ mail.needsConfirmation() + "건 · 충족 " + mail.satisfied() + "건";
@@ -197,7 +196,7 @@ public final class NotificationEmailTemplates {
 			}
 		}
 		appendLink(text, html, "검토 결과 확인하기", mail.link());
-		return finish(subject, text, html);
+		return finish(subject, text, html, EmailLayout.Tone.WARNING, "보완 필요", heading);
 	}
 
 	public static String formatDue(Instant instant) {
@@ -236,7 +235,8 @@ public final class NotificationEmailTemplates {
 			line = line + " (" + noticeNumber.strip() + ")";
 		}
 		text.append("공고: ").append(line).append('\n');
-		html.append("<p style=\"font-weight:700;margin:12px 0 4px\">").append(escape(line)).append("</p>");
+		html.append("<div style=\"margin:0 0 16px;padding:12px 14px;background-color:#f7f5ff;border-radius:10px;"
+				+ "color:#2b2457;font-weight:700\">").append(escape(line)).append("</div>");
 	}
 
 	static void appendLink(StringBuilder text, StringBuilder html, String label, String link) {
@@ -244,25 +244,25 @@ public final class NotificationEmailTemplates {
 			return;
 		}
 		text.append('\n').append(label).append(": ").append(link).append('\n');
-		html.append("<p style=\"margin:20px 0\"><a href=\"").append(escape(link))
-				.append("\" style=\"display:inline-block;background:#6b4fd8;color:#ffffff;padding:10px 18px;"
-						+ "border-radius:8px;text-decoration:none;font-weight:600\">")
-				.append(escape(label)).append("</a></p>");
+		html.append(EmailLayout.button(label, link));
 	}
 
-	static RenderedEmail finish(String subject, StringBuilder text, StringBuilder html) {
+	static RenderedEmail finish(
+			String subject,
+			StringBuilder text,
+			StringBuilder html,
+			EmailLayout.Tone tone,
+			String badge,
+			String heading
+	) {
 		text.append("\n--\n").append(FOOTER).append('\n');
-		html.append("<p style=\"color:#6b7280;font-size:12px;margin-top:24px\">").append(escape(FOOTER))
-				.append("</p></div>");
-		return new RenderedEmail(subject, text.toString(), html.toString());
-	}
-
-	static String open() {
-		return "<div style=\"font-family:sans-serif;line-height:1.6;color:#1f2937;max-width:560px\">";
+		String preheader = subject.replaceFirst("^\\[BidPatch]\\s*", "");
+		String rendered = EmailLayout.render(tone, badge, heading, preheader, html.toString(), FOOTER);
+		return new RenderedEmail(subject, text.toString(), rendered);
 	}
 
 	static String p(String value) {
-		return "<p style=\"margin:4px 0\">" + escape(value) + "</p>";
+		return "<p style=\"margin:6px 0\">" + escape(value) + "</p>";
 	}
 
 	static boolean blank(String value) {

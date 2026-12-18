@@ -158,6 +158,8 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 - 메일은 인앱 알림과 같은 트랜잭션에서 `email_outbox`에 쌓이고, 발송 워커가 5초마다 최대 10건을 보냅니다. 실패하면 1분·5분·15분·1시간 뒤 다시 보내고 5번 실패하면 멈춥니다. 보내기 직전에 수신 설정·추적 여부·만료(마감 리마인더는 마감 시각)를 다시 확인합니다. 완료된 행은 30일 뒤 지웁니다.
 - 한 번 알린 마감 시각은 `deadline_reminders`에 남겨 다시 알리지 않습니다. 정정으로 새 기한이 생기면 그 기한만 새로 알립니다.
 - 메일에는 공고명·항목 제목·변경 요약만 넣고 업로드 서류 원문과 근거 발췌문은 넣지 않습니다.
+- 모든 메일은 `src/main/resources/mail/layout.html` 틀(로고·라벨·제목·본문 카드·바닥글)을 함께 씁니다. 로고 `mail/bidpatch-mark.png`는 외부 이미지 주소 없이 메일에 인라인(CID)으로 첨부됩니다. 텍스트 본문도 함께 보내 HTML을 끈 메일 앱에서도 읽을 수 있습니다.
+- 디자인 확인용 미리보기: `MAIL_PREVIEW_DIR=/tmp/bidpatch-mail ./gradlew test --tests '*MailPreviewWriter'`를 실행하면 메일 4종의 HTML을 그 폴더에 씁니다.
 - 기동할 때 `notifications.type`의 CHECK 제약이 현재 알림 종류를 모두 허용하도록 맞춥니다. Hibernate `ddl-auto=update`는 이 제약을 고치지 않기 때문입니다.
 
 | 환경 변수 | 기본값 | 설명 |
