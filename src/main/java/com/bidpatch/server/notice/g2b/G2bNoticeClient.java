@@ -61,16 +61,25 @@ public class G2bNoticeClient {
 	private final Clock clock;
 	private final JsonMapper mapper = JsonMapper.builder().build();
 	private final Transport transport;
+	private final G2bLookupPolicy policy;
 
 	@Autowired
-	public G2bNoticeClient(@Value("${BIDPATCH_G2B_SERVICE_KEY:}") String serviceKey) {
-		this(serviceKey, Clock.systemUTC(), jdkTransport());
+	public G2bNoticeClient(
+			@Value("${BIDPATCH_G2B_SERVICE_KEY:}") String serviceKey,
+			Optional<G2bLookupPolicy> policy
+	) {
+		this(serviceKey, Clock.systemUTC(), jdkTransport(), policy.orElse(G2bLookupPolicy.NONE));
 	}
 
 	G2bNoticeClient(String serviceKey, Clock clock, Transport transport) {
+		this(serviceKey, clock, transport, G2bLookupPolicy.NONE);
+	}
+
+	G2bNoticeClient(String serviceKey, Clock clock, Transport transport, G2bLookupPolicy policy) {
 		this.serviceKey = serviceKey.strip();
 		this.clock = clock;
 		this.transport = transport;
+		this.policy = policy;
 	}
 
 	public boolean isConfigured() {
@@ -112,9 +121,18 @@ public class G2bNoticeClient {
 		JsonNode latest = null;
 		// An incomplete view can hide a newer, cancelled, or extended notice.
 		for (JsonNode row : readAllRows(route.operation, "bidNtceNo=" + encode(noticeNumber))) {
-			latest = newer(latest, row, noticeNumber);
+			if (!hidden(row, noticeNumber)) {
+				latest = newer(latest, row, noticeNumber);
+			}
 		}
 		return latest;
+	}
+
+	/** Malformed rows are not hidden so that {@link #newer} still rejects them. */
+	private boolean hidden(JsonNode row, String noticeNumber) {
+		return row.isObject()
+				&& noticeNumber.equals(text(row, "bidNtceNo"))
+				&& !policy.isVisible(noticeNumber, revision(text(row, "bidNtceOrd")));
 	}
 
 	/**
@@ -269,7 +287,9 @@ public class G2bNoticeClient {
 		if (deadline == null) {
 			return Notice.Status.UNKNOWN;
 		}
-		return deadline.isAfter(clock.instant()) ? Notice.Status.ACTIVE : Notice.Status.ENDED;
+		return deadline.isAfter(policy.statusReferenceTime(clock.instant()))
+				? Notice.Status.ACTIVE
+				: Notice.Status.ENDED;
 	}
 
 	static String safeSource(String value) {
