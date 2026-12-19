@@ -137,6 +137,23 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 `NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`) 전체를 매시간(`bidpatch.revision-monitor.cron`, 기본 `0 0 * * * *`, `Asia/Seoul`) 공고당 1회씩 확인합니다. 공식 차수·메타데이터 변경이 감지되거나 정기 실물 검증 주기(평소 7일 · 마감 24시간 이내 공고는 24시간)가 경과해 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. 원본을 다시 받았는데 파일과 주요 값이 그대로면 새 버전을 만들지 않고 최신 버전의 메타데이터 지문(`source_metadata_hash`)만 갱신해, 파일과 무관한 값(`chgDt` 등)만 바뀐 공고를 다음 확인에서 다시 받지 않습니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
 
+## 데모 녹화용 과거 공고 재생 (`demo` 프로필)
+
+마감이 지난 실제 변경공고로 "원공고 등록 → 정정 감지 → 비교·재검토"를 녹화할 때 씁니다. `SPRING_PROFILES_ACTIVE=demo`로 띄우면 [`application-demo.properties`](src/main/resources/application-demo.properties)가 적용됩니다. 기본 프로필의 동작은 바뀌지 않습니다.
+
+- `BIDPATCH_DEMO_STATUS_REFERENCE_TIME`(기본 `2026-10-15T09:00:00+09:00`): 조달청 공고의 진행·종료 판정만 이 시각 기준으로 합니다. 원공고(`000`) 마감보다 앞서야 합니다. 마감 리마인더·메일·분석 만료·세션은 실제 시각을 그대로 씁니다.
+- `BIDPATCH_DEMO_REVISION_CAPS`(기본 `R26BK01767164=000`): `공고번호=차수`를 쉼표로 이어 적습니다. 상한보다 높은 차수는 아직 공고되지 않은 것으로 보고 숨깁니다.
+- 정정 정기 확인 cron과 마감 리마인더는 꺼집니다. 정정은 아래 API로 원할 때만 확인합니다.
+
+| 요청 | 동작 |
+| --- | --- |
+| `GET /api/v1/demo/replay` | 판정 기준 시각과 차수 상한 조회 |
+| `DELETE /api/v1/demo/replay/notices/{noticeNumber}/revision-cap` | 상한 해제(다음 차수가 보이게 됨) |
+| `PUT /api/v1/demo/replay/notices/{noticeNumber}/revision-cap` `{"revision":"000"}` | 상한 다시 걸기 |
+| `POST /api/v1/demo/replay/notices/{noticeNumber}/revision-check` | 로그인 사용자가 추적 중인 공고의 정정 확인을 즉시 1회 실행하고 `outcome`(예: `NEW_VERSION_SAVED`) 반환 |
+
+모두 로그인이 필요하며, `demo` 프로필이 아니면 이 API는 없습니다. 웹은 `VITE_DEMO_NOW`를 같은 시각으로 맞춰야 마감·D-day·캘린더가 재생 시점 기준으로 보입니다.
+
 ## 주기 작업
 
 모든 주기 작업의 실행 시점(`@Scheduled`)은 `scheduler` 패키지에 모여 있고, 작업 내용은 각 기능의 워커·서비스에 있습니다. `BIDPATCH_SCHEDULING_ENABLED=false`(`bidpatch.scheduling.enabled`)로 모든 주기 작업을 한 번에 끌 수 있습니다. 실공고로 로컬 검증할 때처럼 메일·정정 감시·리마인더가 돌면 안 되는 경우에 씁니다. 작업별 켜기 속성도 그대로 쓸 수 있습니다.

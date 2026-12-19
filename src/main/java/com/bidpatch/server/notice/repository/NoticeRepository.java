@@ -12,6 +12,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface NoticeRepository extends JpaRepository<Notice, Long> {
 
+	Optional<Notice> findByNoticeNumber(String noticeNumber);
+
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select n from Notice n where n.noticeNumber = :number")
 	Optional<Notice> findByNumberForUpdate(@Param("number") String number);

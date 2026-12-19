@@ -135,6 +135,40 @@ class G2bNoticeClientTest {
 		assertTrue(notice.sourceMetadataJson().contains("\"ntceSpecFileNm1\":\"레거시공고.pdf\""));
 	}
 
+	@Test
+	void lookupPolicyHidesLaterRevisionsAndJudgesStatusAtItsReferenceTime() {
+		G2bNoticeClient.Transport transport = uri -> result(
+				row("000", "2026-05-23 17:00", "등록공고") + "," + row("001", "2026-05-27 17:00:00", "변경공고"), 2);
+		G2bLookupPolicy replay = new G2bLookupPolicy() {
+			@Override
+			public Instant statusReferenceTime(Instant now) {
+				return Instant.parse("2026-05-22T00:00:00Z");
+			}
+
+			@Override
+			public boolean isVisible(String noticeNumber, int officialRevision) {
+				return !NUMBER.equals(noticeNumber) || officialRevision <= 0;
+			}
+		};
+
+		G2bNoticeSnapshot replayed = new G2bNoticeClient("opaque-key", CLOCK, transport, replay)
+				.lookupLatest(NUMBER, null).orElseThrow();
+		G2bNoticeSnapshot real = new G2bNoticeClient("opaque-key", CLOCK, transport, G2bLookupPolicy.NONE)
+				.lookupLatest(NUMBER, null).orElseThrow();
+
+		assertEquals("000", replayed.officialRevision());
+		assertEquals(Notice.Status.ACTIVE, replayed.status());
+		assertEquals("001", real.officialRevision());
+		assertEquals(Notice.Status.ACTIVE, real.status());
+		G2bNoticeSnapshot endedOriginal = new G2bNoticeClient("opaque-key", CLOCK, transport, new G2bLookupPolicy() {
+			@Override
+			public boolean isVisible(String noticeNumber, int officialRevision) {
+				return officialRevision == 0;
+			}
+		}).lookupLatest(NUMBER, null).orElseThrow();
+		assertEquals(Notice.Status.ENDED, endedOriginal.status());
+	}
+
 	private static G2bNoticeClient client(String key, G2bNoticeClient.Transport transport) {
 		return new G2bNoticeClient(key, CLOCK, transport);
 	}
