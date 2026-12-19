@@ -14,6 +14,7 @@ import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.Download;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -228,6 +229,167 @@ class NoticeOriginalCollectorTest {
 						""".formatted(BODY))));
 		assertEquals("NOTICE_ORIGINAL_ARCHIVE_INVALID", error.code());
 		assertFalse(error.retryable());
+	}
+
+	@Test
+	void collectsEveryAttachmentOfTheAttachmentApiBeyondTheTenGeneralFields() {
+		List<G2bAttachment> official = new ArrayList<>();
+		StringBuilder general = new StringBuilder("{");
+		for (int index = 1; index <= 11; index++) {
+			String url = "https://www.g2b.go.kr/f/" + index;
+			official.add(new G2bAttachment(index, index == 1 ? "공고서" : "기타문서", "첨부" + index + ".pdf", url));
+			if (index <= 10) {
+				general.append(index == 1 ? "" : ",").append("\"ntceSpecDocUrl").append(index).append("\":\"")
+						.append(url).append("\",\"ntceSpecFileNm").append(index).append("\":\"첨부").append(index)
+						.append(".pdf\"");
+			}
+		}
+		List<URI> downloads = new ArrayList<>();
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, snapshot -> official,
+				(source, limit) -> {
+					downloads.add(source);
+					return ok(bytes("%PDF-1.6\n" + source.getPath() + "\n%%EOF"));
+				});
+
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, general.append("}").toString()));
+
+		assertEquals(11, result.attachments().size());
+		assertEquals(11, downloads.size());
+		CollectedAttachment last = result.attachments().get(10);
+		assertEquals("첨부11.pdf", last.fileName());
+		assertEquals("https://www.g2b.go.kr/f/11", last.sourceUrl());
+		assertEquals("기타문서", last.documentKind());
+		assertEquals(11, last.sourceSequence());
+		assertEquals(result.documentRef(), result.attachments().getFirst().storageKey());
+	}
+
+	@Test
+	void addsGeneralLookupLinksMissingFromTheAttachmentApiWithoutADocumentKind() {
+		List<G2bAttachment> official = List.of(
+				new G2bAttachment(1, "공고서", "입찰공고문.pdf", BODY),
+				new G2bAttachment(2, "과업지시서", "과업지시서.pdf", RFP));
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, snapshot -> official,
+				(source, limit) -> ok(bytes("%PDF-1.6\n" + source.getPath() + "\n%%EOF")));
+
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"입찰공고문.pdf",
+				 "ntceSpecDocUrl2":"https://www.g2b.go.kr/f/general-only","ntceSpecFileNm2":"설명자료.pdf"}
+				""".formatted(BODY)));
+
+		assertEquals(List.of(BODY, RFP, "https://www.g2b.go.kr/f/general-only"),
+				result.attachments().stream().map(CollectedAttachment::sourceUrl).toList());
+		assertEquals(List.of("공고서", "과업지시서"), result.attachments().subList(0, 2).stream()
+				.map(CollectedAttachment::documentKind).toList());
+		CollectedAttachment generalOnly = result.attachments().get(2);
+		assertEquals("설명자료.pdf", generalOnly.fileName());
+		assertEquals(null, generalOnly.documentKind());
+		assertEquals(null, generalOnly.sourceSequence());
+	}
+
+	@Test
+	void choosesTheNoticeBodyByDocumentKindBeforeFileNames() throws IOException {
+		byte[] correction = bytes("%PDF-1.6\ncorrection\n%%EOF");
+		byte[] converted = bytes("%PDF-1.6\nconverted\n%%EOF");
+		byte[] other = bytes("%PDF-1.6\nother\n%%EOF");
+		NoticeOriginalCollector.Transport transport = (source, limit) -> switch (source.getPath()) {
+			case "/f/correction" -> ok(correction);
+			case "/f/converted" -> ok(converted);
+			default -> ok(other);
+		};
+
+		// A file named like a notice loses to the file G2B classifies as the notice.
+		CollectedOriginals kindWins = new NoticeOriginalCollector(directory, snapshot -> List.of(
+				new G2bAttachment(1, "기타문서", "입찰공고문.pdf", "https://www.g2b.go.kr/f/named"),
+				new G2bAttachment(2, "공고서", "2027 사업 안내.pdf", "https://www.g2b.go.kr/f/correction")), transport)
+				.collect(snapshot("001", PORTAL, "{}"));
+		assertArrayEquals(correction, Files.readAllBytes(directory.resolve(kindWins.documentRef())));
+
+		// Among several notice documents the file-name priority picks the correction notice.
+		CollectedOriginals correctionWins = new NoticeOriginalCollector(directory, snapshot -> List.of(
+				new G2bAttachment(1, "공고서", "입찰공고문.pdf", "https://www.g2b.go.kr/f/original"),
+				new G2bAttachment(2, "공고서", "정정공고문.pdf", "https://www.g2b.go.kr/f/correction")), transport)
+				.collect(snapshot("001", PORTAL, "{}"));
+		assertArrayEquals(correction, Files.readAllBytes(directory.resolve(correctionWins.documentRef())));
+
+		// Without a notice document the converted notice is used.
+		CollectedOriginals convertedWins = new NoticeOriginalCollector(directory, snapshot -> List.of(
+				new G2bAttachment(1, "과업지시서", "과업지시서.pdf", "https://www.g2b.go.kr/f/task"),
+				new G2bAttachment(2, "공고서(변환본)", "변환.pdf", "https://www.g2b.go.kr/f/converted")), transport)
+				.collect(snapshot("001", PORTAL, "{}"));
+		assertArrayEquals(converted, Files.readAllBytes(directory.resolve(convertedWins.documentRef())));
+	}
+
+	@Test
+	void storesNothingWhenTheAttachmentListIsUnavailable() {
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, snapshot -> {
+			throw new NoticeCollectionException("NOTICE_ATTACHMENT_LIST_UNAVAILABLE", "down", true);
+		}, (source, limit) -> {
+			throw new AssertionError("nothing may be downloaded without the full list");
+		});
+
+		NoticeCollectionException error = assertThrows(NoticeCollectionException.class,
+				() -> collector.collect(snapshot("000", PORTAL, """
+						{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf"}
+						""".formatted(BODY))));
+
+		assertEquals("NOTICE_ATTACHMENT_LIST_UNAVAILABLE", error.code());
+		assertTrue(error.retryable());
+		assertFalse(Files.exists(directory.resolve("g2b-public/originals")));
+	}
+
+	@Test
+	void usesTheGeneralLookupFieldsWhenTheAttachmentApiHasNoRows() {
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, snapshot -> List.of(),
+				(source, limit) -> ok(PDF));
+
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"취소공고문.pdf"}
+				""".formatted(BODY)));
+
+		assertEquals(1, result.attachments().size());
+		assertEquals("취소공고문.pdf", result.attachments().getFirst().fileName());
+		assertEquals(null, result.attachments().getFirst().documentKind());
+	}
+
+	@Test
+	void failsAsTooLargeWhenManyAttachmentsExceedTheNoticeBudget() {
+		byte[] large = new byte[20 * 1024 * 1024];
+		byte[] header = bytes("%PDF-1.6\n");
+		System.arraycopy(header, 0, large, 0, header.length);
+		List<G2bAttachment> official = new ArrayList<>();
+		for (int index = 1; index <= 5; index++) {
+			official.add(new G2bAttachment(index, index == 1 ? "공고서" : "기타문서", "첨부" + index + ".pdf",
+					"https://www.g2b.go.kr/f/" + index));
+		}
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, snapshot -> official,
+				(source, limit) -> ok(large));
+
+		NoticeCollectionException error = assertThrows(NoticeCollectionException.class,
+				() -> collector.collect(snapshot("000", PORTAL, "{}")));
+
+		assertEquals("NOTICE_ORIGINAL_TOO_LARGE", error.code());
+		assertFalse(error.retryable());
+	}
+
+	@Test
+	void acceptsZipAttachmentsWhoseEntryNamesUseTheLegacyKoreanEncoding() throws IOException {
+		ByteArrayOutputStream legacy = new ByteArrayOutputStream();
+		try (ZipOutputStream zip = new ZipOutputStream(legacy, Charset.forName("MS949"))) {
+			zip.putNextEntry(new ZipEntry("청렴계약 이행각서.hwp"));
+			zip.write(bytes("fixture"));
+			zip.closeEntry();
+		}
+		byte[] archive = legacy.toByteArray();
+		NoticeOriginalCollector collector = new NoticeOriginalCollector(directory, (source, limit) ->
+				URI.create(BODY).equals(source) ? ok(PDF) : ok(archive));
+
+		CollectedOriginals result = collector.collect(snapshot("000", PORTAL, """
+				{"ntceSpecDocUrl1":"%s","ntceSpecFileNm1":"공고문.pdf",
+				 "ntceSpecDocUrl2":"%s","ntceSpecFileNm2":"청렴계약.zip"}
+				""".formatted(BODY, RFP)));
+
+		assertTrue(result.attachments().get(1).storageKey().endsWith(".zip"));
+		assertArrayEquals(archive, Files.readAllBytes(directory.resolve(result.attachments().get(1).storageKey())));
 	}
 
 	private static G2bNoticeSnapshot snapshot(String revision, String sourceUrl, String metadata) {

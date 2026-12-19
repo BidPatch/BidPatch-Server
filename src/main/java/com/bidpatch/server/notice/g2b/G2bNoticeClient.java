@@ -17,6 +17,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -108,38 +109,52 @@ public class G2bNoticeClient {
 
 	private JsonNode lookup(NoticeRoute route, String noticeNumber) {
 		JsonNode latest = null;
-		int checked = 0;
-		for (int page = 1; page <= MAX_PAGES; page++) {
-			JsonNode body = readBody(transport.get(requestUri(route, noticeNumber, page)));
-			JsonNode items = body.path("items");
-			if (items.isObject()) {
-				items = items.path("item");
-			}
-			if (items.isArray()) {
-				for (JsonNode row : items) {
-					latest = newer(latest, row, noticeNumber);
-				}
-				checked += items.size();
-			} else if (items.isObject()) {
-				latest = newer(latest, items, noticeNumber);
-				checked++;
-			} else if (items.isMissingNode() || items.isNull() || items.isString() && items.asString().isBlank()) {
-				if (body.path("totalCount").asInt(-1) != 0) {
-					throw failure(Reason.INVALID_RESPONSE);
-				}
-			} else {
-				throw failure(Reason.INVALID_RESPONSE);
-			}
+		// An incomplete view can hide a newer, cancelled, or extended notice.
+		for (JsonNode row : readAllRows(route.operation, "bidNtceNo=" + encode(noticeNumber))) {
+			latest = newer(latest, row, noticeNumber);
+		}
+		return latest;
+	}
 
+	/**
+	 * Reads every row of an OpenAPI operation, failing when the pages end before {@code totalCount}.
+	 * The query must not contain paging, type, or key parameters.
+	 */
+	List<JsonNode> readAllRows(String operation, String query) {
+		List<JsonNode> rows = new ArrayList<>();
+		for (int page = 1; page <= MAX_PAGES; page++) {
+			JsonNode body = readBody(transport.get(requestUri(operation, query, page)));
+			rows.addAll(rows(body));
 			int total = body.path("totalCount").asInt(-1);
 			if (total < 0) {
 				throw failure(Reason.INVALID_RESPONSE);
 			}
-			if (checked >= total) {
-				return latest;
+			if (rows.size() >= total) {
+				return rows;
 			}
 		}
-		// An incomplete view can hide a newer, cancelled, or extended notice.
+		throw failure(Reason.INVALID_RESPONSE);
+	}
+
+	private static List<JsonNode> rows(JsonNode body) {
+		JsonNode items = body.path("items");
+		if (items.isObject()) {
+			items = items.path("item");
+		}
+		if (items.isArray()) {
+			List<JsonNode> rows = new ArrayList<>();
+			items.forEach(rows::add);
+			return rows;
+		}
+		if (items.isObject()) {
+			return List.of(items);
+		}
+		if (items.isMissingNode() || items.isNull() || items.isString() && items.asString().isBlank()) {
+			if (body.path("totalCount").asInt(-1) != 0) {
+				throw failure(Reason.INVALID_RESPONSE);
+			}
+			return List.of();
+		}
 		throw failure(Reason.INVALID_RESPONSE);
 	}
 
@@ -157,7 +172,10 @@ public class G2bNoticeClient {
 		return latest;
 	}
 
-	private URI requestUri(NoticeRoute route, String noticeNumber, int page) {
+	private URI requestUri(String operation, String query, int page) {
+		if (!isConfigured()) {
+			throw failure(Reason.CONFIGURATION_REQUIRED);
+		}
 		String key;
 		try {
 			// Both the encoded and decoded keys are offered on data.go.kr.
@@ -165,7 +183,7 @@ public class G2bNoticeClient {
 		} catch (IllegalArgumentException exception) {
 			throw failure(Reason.CONFIGURATION_REQUIRED);
 		}
-		return URI.create(BASE_URL + route.operation + "?inqryDiv=2&bidNtceNo=" + encode(noticeNumber)
+		return URI.create(BASE_URL + operation + "?inqryDiv=2&" + query
 				+ "&pageNo=" + page + "&numOfRows=" + PAGE_SIZE + "&type=json&serviceKey=" + encode(key));
 	}
 
@@ -300,7 +318,7 @@ public class G2bNoticeClient {
 		}
 	}
 
-	private static int revision(String value) {
+	static int revision(String value) {
 		if (value == null || !REVISION.matcher(value).matches()) {
 			throw failure(Reason.INVALID_RESPONSE);
 		}
@@ -313,12 +331,12 @@ public class G2bNoticeClient {
 		}
 	}
 
-	private static String text(JsonNode node, String field) {
+	static String text(JsonNode node, String field) {
 		String value = node.path(field).asString("").strip();
 		return value.isEmpty() ? null : value;
 	}
 
-	private static String encode(String text) {
+	static String encode(String text) {
 		return URLEncoder.encode(text, StandardCharsets.UTF_8);
 	}
 

@@ -73,6 +73,10 @@ class NoticeImportCollectionService {
 
 		boolean ownsCollection = notice.isCollectingFor(job.getId());
 		if (reuse) {
+			if (!supersedes(current.getOfficialRevision(), snapshot.officialRevision())) {
+				// Same files as the latest version: keep its fingerprint in step with the hourly comparison.
+				current.refreshSourceMetadataHash(result.originals().sourceMetadataHash());
+			}
 			if (ownsCollection) {
 				notice.finishCollection(now);
 			}
@@ -106,7 +110,8 @@ class NoticeImportCollectionService {
 				snapshot.publishedAt(), snapshot.bidDeadlineAt(), snapshot.sourceUrl(), originals.documentRef(),
 				originals.sourceMetadataHash(), originals.snapshotHash(), now));
 		noticeAttachmentRepository.saveAll(originals.attachments().stream()
-				.map(file -> new NoticeAttachment(version, file.fileName(), file.sourceUrl(), file.storageKey(), file.contentSha256()))
+				.map(file -> new NoticeAttachment(version, file.fileName(), file.sourceUrl(), file.storageKey(),
+						file.contentSha256(), file.documentKind(), file.sourceSequence()))
 				.toList());
 		if (version.getVersionNumber() == 1) {
 			checklistAnalysisService.enqueueInitialChecklist(version, now);

@@ -5,7 +5,11 @@ public class NoticeCollectionException extends RuntimeException {
 	private final boolean retryable;
 
 	public NoticeCollectionException(String code, String message, boolean retryable) {
-		super(message);
+		this(code, message, retryable, null);
+	}
+
+	public NoticeCollectionException(String code, String message, boolean retryable, Throwable cause) {
+		super(message, cause);
 		this.code = code;
 		this.retryable = retryable;
 	}

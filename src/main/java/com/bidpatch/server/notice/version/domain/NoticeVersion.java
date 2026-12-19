@@ -105,6 +105,15 @@ public class NoticeVersion {
 		this.collectedAt = Objects.requireNonNull(collectedAt, "collectedAt");
 	}
 
+	/**
+	 * Records the general-lookup fingerprint of a re-download whose files and fields matched this version.
+	 * Only the comparison fingerprint changes: the stored originals, attachments, and snapshot hash stay as
+	 * collected, so the version remains immutable for checklists and reviews.
+	 */
+	public void refreshSourceMetadataHash(String sourceMetadataHash) {
+		this.sourceMetadataHash = Objects.requireNonNull(sourceMetadataHash, "sourceMetadataHash");
+	}
+
 	public Long getId() {
 		return id;
 	}

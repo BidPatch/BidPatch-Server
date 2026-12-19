@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -23,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -50,24 +52,45 @@ public class NoticeOriginalCollector {
 	private static final Set<String> NOTICE_FORMATS = Set.of("pdf", "hwp", "hwpx", "doc", "docx", "odt", "rtf", "txt");
 	private static final Set<String> ZIP_FORMATS = Set.of("docx", "hwpx", "xlsx", "pptx", "odt", "ods", "odp", "zip");
 	private static final Set<String> OLE_FORMATS = Set.of("hwp", "doc", "xls", "ppt");
+	private static final String NOTICE_DOCUMENT_KIND = "공고서";
+	private static final String CONVERTED_NOTICE_DOCUMENT_KIND = "공고서(변환본)";
+	private static final int MAX_DOCUMENT_KIND_LENGTH = 50;
+	private static final Charset LEGACY_KOREAN_ZIP_CHARSET = Charset.forName("MS949");
 
 	private final JsonMapper mapper = JsonMapper.builder().build();
 	private final Path root;
+	private final AttachmentLister attachmentLister;
 	private final Transport transport;
 
 	@Autowired
-	public NoticeOriginalCollector(@Value("${BIDPATCH_STORAGE_ROOT:./storage}") String storageRoot) {
-		this(Path.of(storageRoot), jdkTransport());
+	public NoticeOriginalCollector(
+			@Value("${BIDPATCH_STORAGE_ROOT:./storage}") String storageRoot,
+			G2bAttachmentClient attachmentClient
+	) {
+		this(Path.of(storageRoot), attachmentClient::list, jdkTransport());
 	}
 
+	/** Collects only the general lookup's attachment fields, as when the attachment API has no rows. */
 	NoticeOriginalCollector(Path storageRoot, Transport transport) {
+		this(storageRoot, snapshot -> List.of(), transport);
+	}
+
+	NoticeOriginalCollector(Path storageRoot, AttachmentLister attachmentLister, Transport transport) {
 		this.root = storageRoot.toAbsolutePath().normalize();
+		this.attachmentLister = attachmentLister;
 		this.transport = transport;
 	}
 
+	/**
+	 * Downloads and stores the notice body and every attachment of {@code snapshot}'s revision.
+	 * The attachment list comes from the attachment-only API, merged with links found only in the general
+	 * lookup. The metadata hash stays based on the general lookup alone, matching the hourly comparison.
+	 */
 	public CollectedOriginals collect(G2bNoticeSnapshot snapshot) {
 		JsonNode metadata = readMetadata(snapshot.sourceMetadataJson());
-		List<Reference> listed = listedAttachments(metadata);
+		// A failed list throws before any download: a partial list would look like an added attachment later.
+		List<G2bAttachment> official = attachmentLister.list(snapshot);
+		List<Reference> listed = mergeAttachments(official, listedAttachments(metadata));
 		Reference body = selectBody(metadata, snapshot.sourceUrl(), listed);
 		StoredDocument original = download(body, MAX_FILE_BYTES, true);
 		long budget = MAX_NOTICE_BYTES - original.size();
@@ -79,7 +102,7 @@ public class NoticeOriginalCollector {
 				budget -= stored.size();
 			}
 			attachments.add(new CollectedAttachment(stored.resolvedFileName(), reference.source().toASCIIString(),
-					stored.ref(), stored.sha256()));
+					stored.ref(), stored.sha256(), reference.documentKind(), reference.sourceSequence()));
 		}
 		return new CollectedOriginals(original.ref(),
 				metadataHash(snapshot.sourceMetadataJson()),
@@ -120,16 +143,49 @@ public class NoticeOriginalCollector {
 			String fallback = "첨부파일-" + index;
 			String name = fileName(rawName, fallback);
 			boolean fallbackName = rawName.isEmpty() || name.equals(fallback);
-			references.putIfAbsent(source, new Reference(name, fallbackName, source));
+			references.putIfAbsent(source, new Reference(name, fallbackName, source, null, null));
 		}
 		return List.copyOf(references.values());
 	}
 
+	private static List<Reference> mergeAttachments(List<G2bAttachment> official, List<Reference> general) {
+		Map<URI, Reference> references = new LinkedHashMap<>();
+		for (G2bAttachment attachment : official) {
+			URI source = sourceUri(attachment.sourceUrl());
+			String rawName = attachment.fileName() == null ? "" : attachment.fileName().strip();
+			String fallback = "첨부파일-" + (attachment.sequence() == null ? references.size() + 1 : attachment.sequence());
+			String name = fileName(rawName, fallback);
+			references.putIfAbsent(source, new Reference(name, rawName.isEmpty() || name.equals(fallback), source,
+					documentKind(attachment.documentKind()), attachment.sequence()));
+		}
+		// Links only in the general lookup are kept so the list never shrinks below what it used to be.
+		for (Reference reference : general) {
+			references.putIfAbsent(reference.source(), reference);
+		}
+		return List.copyOf(references.values());
+	}
+
+	private static String documentKind(String value) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		String kind = value.strip();
+		return kind.length() <= MAX_DOCUMENT_KIND_LENGTH ? kind : kind.substring(0, MAX_DOCUMENT_KIND_LENGTH);
+	}
+
 	private static Reference selectBody(JsonNode metadata, String sourceUrl, List<Reference> listed) {
-		Reference named = listed.stream()
-				.filter(reference -> bodyPriority(reference.fileName()) < Integer.MAX_VALUE)
-				.sorted(Comparator.comparingInt(reference -> bodyPriority(reference.fileName())))
+		List<Reference> notices = listed.stream()
+				.filter(reference -> isDocumentKind(reference, NOTICE_DOCUMENT_KIND)).toList();
+		if (!notices.isEmpty()) {
+			return byNamePriority(notices).orElse(notices.getFirst());
+		}
+		Reference converted = listed.stream()
+				.filter(reference -> isDocumentKind(reference, CONVERTED_NOTICE_DOCUMENT_KIND))
 				.findFirst().orElse(null);
+		if (converted != null) {
+			return converted;
+		}
+		Reference named = byNamePriority(listed).orElse(null);
 		if (named != null) {
 			return named;
 		}
@@ -140,13 +196,24 @@ public class NoticeOriginalCollector {
 		return directBody(sourceUrl, listed);
 	}
 
+	private static Optional<Reference> byNamePriority(List<Reference> references) {
+		return references.stream()
+				.filter(reference -> bodyPriority(reference.fileName()) < Integer.MAX_VALUE)
+				.min(Comparator.comparingInt(reference -> bodyPriority(reference.fileName())));
+	}
+
+	private static boolean isDocumentKind(Reference reference, String kind) {
+		return reference.documentKind() != null
+				&& reference.documentKind().replaceAll("\\s", "").equals(kind);
+	}
+
 	private static Reference directBody(String url, List<Reference> listed) {
 		if (url == null || url.isBlank()) {
 			throw failure("NOTICE_ORIGINAL_NOT_PROVIDED", "공공 공고문 링크를 확인할 수 없습니다.", false);
 		}
 		URI source = sourceUri(url);
 		return listed.stream().filter(reference -> reference.source().equals(source)).findFirst()
-				.orElseGet(() -> new Reference(fileName(source.getPath(), "공고문"), true, source));
+				.orElseGet(() -> new Reference(fileName(source.getPath(), "공고문"), true, source, null, null));
 	}
 
 	private static URI sourceUri(String url) {
@@ -285,12 +352,23 @@ public class NoticeOriginalCollector {
 			case "odt", "ods", "odp" -> "content.xml";
 			default -> null;
 		};
-		try (ZipFile zip = new ZipFile(file.toFile())) {
+		try {
+			verifyEntries(file, requiredEntry, StandardCharsets.UTF_8);
+		} catch (ZipException exception) {
+			// Archives made by Korean Windows tools store entry names in CP949 without the UTF-8 flag.
+			try {
+				verifyEntries(file, requiredEntry, LEGACY_KOREAN_ZIP_CHARSET);
+			} catch (ZipException legacy) {
+				throw invalidArchive();
+			}
+		}
+	}
+
+	private static void verifyEntries(Path file, String requiredEntry, Charset charset) throws IOException {
+		try (ZipFile zip = new ZipFile(file.toFile(), charset)) {
 			if (zip.size() == 0 || requiredEntry != null && zip.getEntry(requiredEntry) == null) {
 				throw invalidArchive();
 			}
-		} catch (ZipException exception) {
-			throw invalidArchive();
 		}
 	}
 
@@ -458,12 +536,23 @@ public class NoticeOriginalCollector {
 		return new NoticeCollectionException(code, message, retryable);
 	}
 
-	private record Reference(String fileName, boolean fallbackName, URI source) {}
+	private record Reference(String fileName, boolean fallbackName, URI source, String documentKind,
+			Integer sourceSequence) {}
 	private record StoredDocument(String ref, String sha256, int size, String resolvedFileName) {}
 
 	public record CollectedOriginals(String documentRef, String sourceMetadataHash, String snapshotHash,
 			List<CollectedAttachment> attachments) {}
-	public record CollectedAttachment(String fileName, String sourceUrl, String storageKey, String contentSha256) {}
+	/**
+	 * A stored attachment. {@code documentKind} and {@code sourceSequence} come from the attachment-only API
+	 * and are {@code null} for links found only in the general lookup.
+	 */
+	public record CollectedAttachment(String fileName, String sourceUrl, String storageKey, String contentSha256,
+			String documentKind, Integer sourceSequence) {}
+
+	@FunctionalInterface
+	interface AttachmentLister {
+		List<G2bAttachment> list(G2bNoticeSnapshot snapshot);
+	}
 
 	@FunctionalInterface
 	interface Transport {
