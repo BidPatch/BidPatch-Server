@@ -8,8 +8,6 @@ import com.bidpatch.server.mail.outbox.EmailOutboxService;
 import com.bidpatch.server.notice.change.domain.ChangeItem;
 import com.bidpatch.server.notice.change.domain.NoticeChange;
 import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
-import com.bidpatch.server.notice.checklist.domain.ChecklistItem;
-import com.bidpatch.server.notice.checklist.repository.ChecklistItemRepository;
 import com.bidpatch.server.notification.domain.Notification;
 import com.bidpatch.server.notification.domain.NotificationTargetTab;
 import com.bidpatch.server.notification.domain.NotificationType;
@@ -21,12 +19,11 @@ import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -43,7 +40,7 @@ public class NotificationDispatchService {
 	private final NotificationRepository notificationRepository;
 	private final TrackedNoticeRepository trackedNoticeRepository;
 	private final ReviewItemRepository reviewItemRepository;
-	private final ChecklistItemRepository checklistItemRepository;
+	private final AutoReviewEmailService autoReviewEmailService;
 	private final NoticeChangeRepository noticeChangeRepository;
 	private final EmailOutboxService emailOutboxService;
 	private final WebLinks webLinks;
@@ -53,7 +50,7 @@ public class NotificationDispatchService {
 			NotificationRepository notificationRepository,
 			TrackedNoticeRepository trackedNoticeRepository,
 			ReviewItemRepository reviewItemRepository,
-			ChecklistItemRepository checklistItemRepository,
+			AutoReviewEmailService autoReviewEmailService,
 			NoticeChangeRepository noticeChangeRepository,
 			EmailOutboxService emailOutboxService,
 			WebLinks webLinks,
@@ -62,7 +59,7 @@ public class NotificationDispatchService {
 		this.notificationRepository = notificationRepository;
 		this.trackedNoticeRepository = trackedNoticeRepository;
 		this.reviewItemRepository = reviewItemRepository;
-		this.checklistItemRepository = checklistItemRepository;
+		this.autoReviewEmailService = autoReviewEmailService;
 		this.noticeChangeRepository = noticeChangeRepository;
 		this.emailOutboxService = emailOutboxService;
 		this.webLinks = webLinks;
@@ -161,10 +158,8 @@ public class NotificationDispatchService {
 			for (TrackedNotice tracked : activeTrackers) {
 				boolean autoReviewStarted = autoReviewTrackedNoticeIds != null
 						&& autoReviewTrackedNoticeIds.contains(tracked.getId());
-				String summary = "변경 " + changeCount + "건 · 요건 " + checklistItemCount + "건 반영";
-				if (autoReviewStarted) {
-					summary = summary + " · 기존 서류 자동 재검토 시작";
-				}
+				String summary = "변경 " + changeCount + "건 · 요건 " + checklistItemCount + "건 반영"
+						+ (autoReviewStarted ? " · 기존 서류 자동 재검토 시작" : "");
 				String dedupKey = "revision-ready:" + tracked.getUserId() + ":" + changeId;
 				Function<Notification, Optional<EmailOutboxRequest>> mail = saved -> {
 					RenderedEmail rendered = NotificationEmailTemplates.revisionReady(
@@ -180,7 +175,7 @@ public class NotificationDispatchService {
 					return Optional.of(EmailOutboxRequest.of(saved.getUserId(), tracked.getId(), saved.getId(),
 							NotificationType.REVISION_READY.name(), "email:" + saved.getDedupKey(), rendered, null));
 				};
-				saveIdempotently(mail, now, new Notification(
+				saveIdempotently(mail, now, () -> new Notification(
 						tracked.getUserId(),
 						tracked.getId(),
 						NotificationType.REVISION_READY,
@@ -281,20 +276,9 @@ public class NotificationDispatchService {
 			String dedupKey = "review-ready:" + tracked.getUserId() + ":" + reviewId;
 			Function<Notification, Optional<EmailOutboxRequest>> mail = null;
 			if (type == NotificationType.AUTO_REVIEW_ACTION_REQUIRED) {
-				List<NotificationEmailTemplates.ReviewLine> lines = actionLines(items);
-				int[] counts = {needsUpdate, missing, needsConfirmation, satisfied};
-				mail = saved -> {
-					RenderedEmail rendered = NotificationEmailTemplates.autoReviewActionRequired(
-							new NotificationEmailTemplates.AutoReviewActionRequired(
-									noticeTitle, null, counts[0], counts[1], counts[2], counts[3], lines,
-									webLinks.noticeDetail(tracked.getId(), "checklist")
-							));
-					return Optional.of(EmailOutboxRequest.of(saved.getUserId(), tracked.getId(), saved.getId(),
-							NotificationType.AUTO_REVIEW_ACTION_REQUIRED.name(), "email:" + saved.getDedupKey(),
-							rendered, null));
-				};
+				mail = saved -> autoReviewEmailService.current(saved, now);
 			}
-			saveIdempotently(mail, now, new Notification(
+			saveIdempotently(mail, now, () -> new Notification(
 					tracked.getUserId(),
 					tracked.getId(),
 					type,
@@ -382,7 +366,7 @@ public class NotificationDispatchService {
 	}
 
 	private void saveIdempotently(Notification notification) {
-		saveIdempotently(null, null, notification);
+		saveIdempotently(null, null, () -> notification);
 	}
 
 	/**
@@ -392,8 +376,9 @@ public class NotificationDispatchService {
 	private void saveIdempotently(
 			Function<Notification, Optional<EmailOutboxRequest>> mail,
 			Instant now,
-			Notification notification
+			Supplier<Notification> createNotification
 	) {
+		Notification notification = createNotification.get();
 		try {
 			requiresNewTransaction.executeWithoutResult(status -> {
 				if (notificationRepository.existsByDedupKey(notification.getDedupKey())) {
@@ -404,15 +389,20 @@ public class NotificationDispatchService {
 					mail.apply(saved).ifPresent(request -> emailOutboxService.enqueue(request, now));
 				}
 			});
-		} catch (DataIntegrityViolationException ignored) {
-			// Concurrent dispatch with the same dedupKey is idempotent.
 		} catch (RuntimeException exception) {
+			// 메일 큐의 제약 위반도 같은 예외다. 커밋된 인앱 알림이 있어야 중복으로 처리한다.
+			if (exception instanceof DataIntegrityViolationException && Boolean.TRUE.equals(
+					requiresNewTransaction.execute(status ->
+							notificationRepository.existsByDedupKey(notification.getDedupKey())))) {
+				return;
+			}
 			if (mail == null) {
 				throw exception;
 			}
 			log.warn("알림 메일을 대기열에 넣지 못해 인앱 알림만 저장합니다 (dedupKey={})",
 					notification.getDedupKey(), exception);
-			saveIdempotently(null, null, notification);
+			// 롤백된 엔티티에는 이미 IDENTITY 값이 할당되어 있을 수 있다.
+			saveIdempotently(null, null, createNotification);
 		}
 	}
 
@@ -437,29 +427,6 @@ public class NotificationDispatchService {
 			log.warn("정정 메일 내용을 읽지 못했습니다 (changeId={})", changeId, exception);
 			return null;
 		}
-	}
-
-	private List<NotificationEmailTemplates.ReviewLine> actionLines(List<ReviewItem> items) {
-		List<ReviewItem> actionable = items.stream()
-				.filter(item -> item.getStatus() == ReviewItem.Status.NEEDS_UPDATE
-						|| item.getStatus() == ReviewItem.Status.MISSING)
-				.toList();
-		Map<Long, String> titles = new HashMap<>();
-		try {
-			List<Long> ids = actionable.stream().map(ReviewItem::getChecklistItemId).toList();
-			for (ChecklistItem checklistItem : checklistItemRepository.findAllById(ids)) {
-				titles.put(checklistItem.getId(), checklistItem.getTitle());
-			}
-		} catch (RuntimeException exception) {
-			log.warn("보완 필요 메일의 항목 제목을 읽지 못했습니다", exception);
-		}
-		List<NotificationEmailTemplates.ReviewLine> lines = new ArrayList<>(actionable.size());
-		for (ReviewItem item : actionable) {
-			String status = item.getStatus() == ReviewItem.Status.NEEDS_UPDATE ? "보완 필요" : "미확인";
-			String title = titles.getOrDefault(item.getChecklistItemId(), "제출 요건");
-			lines.add(new NotificationEmailTemplates.ReviewLine(title, status, item.getNextAction()));
-		}
-		return lines;
 	}
 
 	static String categoryLabel(ChangeItem.Category category) {

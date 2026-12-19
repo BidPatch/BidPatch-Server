@@ -8,8 +8,6 @@ import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.shared.exception.ErrorCode;
-import com.bidpatch.server.submission.document.domain.Document;
-import com.bidpatch.server.submission.document.repository.DocumentRepository;
 import com.bidpatch.server.submission.review.domain.Review;
 import com.bidpatch.server.submission.review.domain.ReviewItem;
 import com.bidpatch.server.submission.review.dto.ReviewItemResponse;
@@ -47,7 +45,7 @@ public class ReviewService {
 	private final TrackedNoticeRepository trackedNoticeRepository;
 	private final NoticeVersionRepository noticeVersionRepository;
 	private final ChecklistRepository checklistRepository;
-	private final DocumentRepository documentRepository;
+	private final CurrentReviewLookup currentReviewLookup;
 	private final ReviewRepository reviewRepository;
 	private final ReviewDocumentRepository reviewDocumentRepository;
 	private final ReviewItemRepository reviewItemRepository;
@@ -159,19 +157,12 @@ public class ReviewService {
 		HistoryPage historyPage = loadHistory(trackedNoticeId, checklist.getId(), pageSize, cursor);
 
 		if (isLatestVersion) {
-			List<Document> currentDocuments = documentRepository.findCurrentDocumentsOrderByIdAsc(trackedNoticeId);
-			if (currentDocuments.isEmpty()) {
+			CurrentReviewLookup.Match current = currentReviewLookup.find(trackedNoticeId, checklist);
+			if (current.review() == null) {
 				return new ReviewResultsResponse(
-						versionId, ReviewStatus.NO_UPLOADS, null, historyPage.items(), historyPage.nextCursor(), null);
+						versionId, current.status(), null, historyPage.items(), historyPage.nextCursor(), null);
 			}
-			String currentHash = ReviewAnalysisService.documentSetHash(currentDocuments);
-			Optional<Review> matched = reviewRepository.findByTrackedNoticeIdAndChecklistIdAndDocumentSetHash(
-					trackedNoticeId, checklist.getId(), currentHash);
-			if (matched.isEmpty()) {
-				return new ReviewResultsResponse(
-						versionId, ReviewStatus.NOT_REQUESTED, null, historyPage.items(), historyPage.nextCursor(), null);
-			}
-			return buildReviewResponse(version.getId(), matched.get(), historyPage);
+			return buildReviewResponse(version.getId(), current.review(), historyPage);
 		}
 
 		Optional<Review> latestSaved = reviewRepository.findFirstByTrackedNoticeIdAndChecklistIdOrderByIdDesc(

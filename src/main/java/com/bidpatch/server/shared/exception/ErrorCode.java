@@ -32,6 +32,8 @@ public enum ErrorCode {
 			"인증코드가 만료되었습니다. 인증코드를 다시 받아 주세요."),
 	EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED",
 			"인증코드 입력 횟수를 초과했습니다. 인증코드를 다시 받아 주세요."),
+	EMAIL_DECISION_CONFLICT(HttpStatus.CONFLICT, "EMAIL_DECISION_CONFLICT",
+			"메일 상태가 변경되었거나 처리할 수 없습니다. 최신 상태를 확인해 주세요."),
 	MAIL_DELIVERY_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "MAIL_DELIVERY_FAILED",
 			"인증 메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요."),
 
@@ -44,6 +46,7 @@ public enum ErrorCode {
 	DOCUMENT_NOT_CURRENT(HttpStatus.CONFLICT, "DOCUMENT_NOT_CURRENT", "이미 보완되었거나 삭제된 서류는 교체할 수 없습니다."),
 
 	// Reviews and submission marks
+	SUBMISSION_CHANGED(HttpStatus.CONFLICT, "SUBMISSION_CHANGED", "공고 버전이 변경되었습니다. 최신 공고의 제출 상태를 확인해 주세요."),
 	CHECKLIST_NOT_READY(HttpStatus.CONFLICT, "CHECKLIST_NOT_READY", "최신 공고의 체크리스트가 아직 준비되지 않았습니다."),
 	NO_UPLOADED_DOCUMENTS(HttpStatus.CONFLICT, "NO_UPLOADED_DOCUMENTS", "검토할 업로드 서류가 없습니다."),
 	OFFICIAL_REVISION_REQUIRED(HttpStatus.CONFLICT, "OFFICIAL_REVISION_REQUIRED",

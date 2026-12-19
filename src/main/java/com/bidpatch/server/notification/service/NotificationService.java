@@ -1,6 +1,9 @@
 package com.bidpatch.server.notification.service;
 
+import com.bidpatch.server.mail.outbox.EmailOutbox;
+import com.bidpatch.server.mail.outbox.EmailOutboxRepository;
 import com.bidpatch.server.notification.domain.Notification;
+import com.bidpatch.server.notification.domain.NotificationType;
 import com.bidpatch.server.notification.dto.MarkAllReadResponse;
 import com.bidpatch.server.notification.dto.NotificationPageResponse;
 import com.bidpatch.server.notification.dto.NotificationResponse;
@@ -12,7 +15,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -25,14 +30,17 @@ public class NotificationService {
 	private static final int MAX_LIMIT = 100;
 
 	private final NotificationRepository notificationRepository;
+	private final EmailOutboxRepository emailOutboxRepository;
 	private final Clock clock;
 
 	@Autowired
-	public NotificationService(NotificationRepository notificationRepository) {
-		this(notificationRepository, Clock.systemUTC());
+	public NotificationService(NotificationRepository notificationRepository, EmailOutboxRepository emailOutboxRepository) {
+		this(notificationRepository, emailOutboxRepository, Clock.systemUTC());
 	}
 
-	NotificationService(NotificationRepository notificationRepository, Clock clock) {
+	NotificationService(NotificationRepository notificationRepository, EmailOutboxRepository emailOutboxRepository,
+			Clock clock) {
+		this.emailOutboxRepository = emailOutboxRepository;
 		this.notificationRepository = notificationRepository;
 		this.clock = clock;
 	}
@@ -58,9 +66,11 @@ public class NotificationService {
 
 		boolean hasMore = fetched.size() > pageSize;
 		int count = hasMore ? pageSize : fetched.size();
+		Map<Long, EmailOutbox.Status> statuses = emailStatuses(userId, fetched.subList(0, count));
 		List<NotificationResponse> items = new ArrayList<>(count);
 		for (int index = 0; index < count; index++) {
-			items.add(NotificationResponse.from(fetched.get(index)));
+			Notification item = fetched.get(index);
+			items.add(NotificationResponse.from(item, statuses.get(item.getId())));
 		}
 		String nextCursor = hasMore ? String.valueOf(fetched.get(pageSize - 1).getId()) : null;
 		long unreadCount = notificationRepository.countByUserIdAndReadAtIsNull(userId);
@@ -84,7 +94,23 @@ public class NotificationService {
 		Notification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
 				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND, "알림을 찾을 수 없습니다."));
 		notification.markRead(clock.instant());
-		return NotificationResponse.from(notification);
+		return NotificationResponse.from(notification, emailStatuses(userId, List.of(notification)).get(notificationId));
+	}
+
+	private Map<Long, EmailOutbox.Status> emailStatuses(Long userId, List<Notification> notifications) {
+		NotificationType type = NotificationType.AUTO_REVIEW_ACTION_REQUIRED;
+		List<Long> ids = notifications.stream().filter(item -> item.getType() == type)
+				.map(Notification::getId).toList();
+		if (ids.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, EmailOutbox.Status> statuses = new HashMap<>();
+		List<EmailOutboxRepository.EmailStatus> matches = emailOutboxRepository
+				.findByUserIdAndTemplateCodeAndSimulatedIsNotNullAndNotificationIdIn(userId, type.name(), ids);
+		for (EmailOutboxRepository.EmailStatus item : matches) {
+			statuses.put(item.getNotificationId(), item.getStatus());
+		}
+		return statuses;
 	}
 
 	@Transactional

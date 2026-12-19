@@ -134,8 +134,10 @@ class SubmissionStatusApiTests {
 			assertThat(initialBody.path("items").get(0).path("markedAt").isNull()).isTrue();
 
 			// 2. JOINT_AGREEMENT 제출 완료 표시
+			String guardedPath = "/tracked-notices/" + tracked.getId()
+					+ "/submission-statuses/JOINT_AGREEMENT?requireLatest=true";
 			HttpResponse<String> markRes = put(
-					"/tracked-notices/" + tracked.getId() + "/submission-statuses/JOINT_AGREEMENT",
+					guardedPath,
 					"{\"noticeVersionId\":\"" + v1.getId() + "\",\"markedSubmitted\":true}",
 					token
 			);
@@ -172,6 +174,12 @@ class SubmissionStatusApiTests {
 							List.of(new NoticeEvidence(v2SameRev.getId(), null, "공고문 3쪽", "가격입찰서 전자제출")))
 			), now.plusSeconds(60));
 
+			// 조회 후 새 버전이 저장됐다면 같은 공식 차수라도 이전 화면에서 해제할 수 없다.
+			HttpResponse<String> staleClear = put(guardedPath,
+					"{\"noticeVersionId\":\"" + v1.getId() + "\",\"markedSubmitted\":false}", token);
+			assertThat(staleClear.statusCode()).isEqualTo(409);
+			assertThat(json.readTree(staleClear.body()).path("code").asString()).isEqualTo("SUBMISSION_CHANGED");
+
 			HttpResponse<String> v2Get = get(
 					"/tracked-notices/" + tracked.getId() + "/submission-statuses?noticeVersionId=" + v2SameRev.getId(),
 					token);
@@ -191,6 +199,11 @@ class SubmissionStatusApiTests {
 					new SubmissionUnit(UnitCode.PROPOSAL, "기술제안서", null,
 							List.of(new NoticeEvidence(v3NewRev.getId(), null, "공고문 4쪽", "제안서 전자제출")))
 			), now.plusSeconds(120));
+
+			HttpResponse<String> staleMark = put(guardedPath,
+					"{\"noticeVersionId\":\"" + v2SameRev.getId() + "\",\"markedSubmitted\":true}", token);
+			assertThat(staleMark.statusCode()).isEqualTo(409);
+			assertThat(json.readTree(staleMark.body()).path("code").asString()).isEqualTo("SUBMISSION_CHANGED");
 
 			HttpResponse<String> v3Get = get(
 					"/tracked-notices/" + tracked.getId() + "/submission-statuses", token);

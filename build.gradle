@@ -40,3 +40,110 @@ dependencies {
 tasks.named('test') {
 	useJUnitPlatform()
 }
+
+// Ordinary tests must never enable a paid model. The two replays always use
+// fresh containers, a single test worker and a new run directory.
+tasks.named('test') {
+	exclude '**/Cp9ReplayTest.class'
+}
+
+['cp9Replay', 'cp9Live'].each { taskName ->
+	boolean live = taskName == 'cp9Live'
+	tasks.register(taskName, Test) {
+		group = 'verification'
+		description = live ? 'CP9 opt-in paid model, isolated MySQL and loopback Agent' : 'CP9 isolated Spring replay with scripted HTTP responses'
+		testClassesDirs = sourceSets.test.output.classesDirs
+		classpath = sourceSets.test.runtimeClasspath
+		useJUnitPlatform { includeTags 'cp9' }
+		include '**/Cp9ReplayTest.class'
+		if (!live) {
+			include '**/DeadlineReminderServiceTests.class', '**/EmailDecisionIntegrationTests.class'
+		}
+		maxParallelForks = 1
+		forkEvery = 0
+		failOnNoDiscoveredTests = true
+		outputs.upToDateWhen { false }
+		outputs.doNotCacheIf('Fresh CP9 evidence only') { true }
+		testLogging { showStandardStreams = true }
+		systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+		def runId = UUID.randomUUID().toString()
+		def folder = layout.buildDirectory.dir("reports/cp9/${runId}").get().asFile
+		def python = providers.environmentVariable('CP9_PYTHON').getOrElse('python3')
+		def agentDir = file(providers.environmentVariable('CP9_AGENT_DIR').getOrElse('../BidPatch-AIAgent'))
+		def paid = providers.gradleProperty('cp9AllowPaid').getOrElse('')
+		def inspect = providers.gradleProperty('cp9InspectSeconds').getOrElse('0')
+		systemProperty 'cp9.run', runId
+		systemProperty 'cp9.inspect', !live && paid == 'once' ? '0' : inspect
+		systemProperty 'cp9.live', live
+		systemProperty 'cp9.tests', live ? 'Cp9ReplayTest' : 'Cp9ReplayTest, DeadlineReminderServiceTests, EmailDecisionIntegrationTests'
+		if (live) {
+			if (paid == 'once') dependsOn 'cp9Replay'
+			systemProperty 'cp9.agent', agentDir.absolutePath
+			systemProperty 'cp9.python', python
+			systemProperty 'cp9.allowPaid', paid
+		} else {
+			environment 'OPENAI_API_KEY', ''
+		}
+		doFirst {
+			if (!(inspect ==~ /[0-9]{1,3}/) || inspect.toInteger() > 600) {
+				throw new GradleException('cp9InspectSeconds는 0~600초입니다.')
+			}
+			if (live) {
+				if (paid != 'once' || !System.getenv('OPENAI_API_KEY') || !System.getenv('BIDPATCH_MODEL')
+						|| !new File(agentDir, 'agent/cp9.py').isFile()) {
+					throw new GradleException('유료 실행은 -Pcp9AllowPaid=once, OPENAI_API_KEY, BIDPATCH_MODEL 및 CP9 Agent가 필요합니다.')
+				}
+				def preflight = project.tasks.named('cp9Replay').get().state
+				if (!preflight.didWork || preflight.skipped || preflight.failure) {
+					throw new GradleException('모의 Spring 검증이 완료되지 않았습니다.')
+				}
+				def guard = new File(workingDir, '.gradle/cp9-live-started')
+				if (guard.exists()) throw new GradleException('이전 유료 실행 상태를 확인하세요.')
+				def offline = new ProcessBuilder(python, '-B', '-m', 'agent.cp9', 'replay')
+						.directory(agentDir).inheritIO()
+				offline.environment().keySet().retainAll(['PATH', 'HOME', 'LANG', 'TMPDIR'])
+				if (offline.start().waitFor() != 0) throw new GradleException('모의 Agent 검증이 실패했습니다.')
+				guard.parentFile.mkdirs()
+				if (!guard.createNewFile()) throw new GradleException('이 작업 공간의 유료 실행이 이미 시작됐습니다. 이전 실행 상태를 확인하세요.')
+				guard.text = runId
+			}
+			logger.lifecycle("CP9 ${runId} · ${folder}/index.md")
+			try {
+				if (!new File(workingDir, '.git').exists()) throw new IOException('Source archive')
+				def git = new ProcessBuilder('git', 'rev-parse', 'HEAD').directory(workingDir).start()
+				def revision = git.inputStream.text.trim()
+				def status = new ProcessBuilder('git', 'status', '--porcelain').directory(workingDir).start()
+				def dirty = status.inputStream.text.trim()
+				if (git.waitFor() == 0 && status.waitFor() == 0 && revision ==~ /[a-f0-9]{40}/) {
+					systemProperty 'cp9.source', revision + (dirty ? '+local' : '')
+				}
+			} catch (IOException ignored) {
+				logger.lifecycle('Git 정보 없음 · 배포 묶음의 SHA를 확인하세요.')
+			}
+		}
+		afterSuite { suite, result ->
+			if (!suite.parent && (result.testCount == 0 || result.skippedTestCount > 0)) {
+				throw new GradleException('필수 검증 누락')
+			}
+		}
+		doLast {
+			def events = new File(folder, 'decisions.jsonl').readLines('UTF-8').collect { new groovy.json.JsonSlurper().parseText(it) }
+			def required = ['S01/V1','S01/MANUAL','S01/AUTO','S01/REPLACEMENT','S02/REPEAT','S03/DOWNLOAD','F01/OUTAGE']
+			if (!live) required += ['S06/SATISFIED','S06/NEEDS_CONFIRMATION','S07/A','S07/B','S07/C','S07/D','S07/E',
+					'S07/REPLACED','S08/APPROVE','S08/REJECT','S08/CANCEL','S08/CONFLICT']
+			def keys = events.collect { it.scenarioId + '/' + it.variant }
+			if (events.any { it.runId != runId || it.result != 'PASS' } || keys.sort() != required.sort()
+					|| events.eventId.toSet().size() != events.size()) {
+				throw new GradleException("사례 누락 또는 중복. 누락 ${required - keys}, 관측 ${keys}")
+			}
+			def marker = new File(folder, 'COMPLETE')
+			marker.text = runId
+			if (live) {
+				int exitCode = new ProcessBuilder(python, '-B', '-m', 'agent.cp9', 'index', '--spring', folder.absolutePath)
+						.directory(agentDir).inheritIO().start().waitFor()
+				if (exitCode != 0) throw new GradleException('Spring 검증 완료, 실모델 기록 연결 실패. 모델 재실행 없이 index 명령으로 확인하세요.')
+			}
+			logger.lifecycle("CP9 VERIFIED · ${folder}/index.md")
+		}
+	}
+}

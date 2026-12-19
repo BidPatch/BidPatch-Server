@@ -1,8 +1,10 @@
 package com.bidpatch.server.mail.outbox;
 
 import com.bidpatch.server.notification.domain.Notification;
+import com.bidpatch.server.notification.domain.NotificationType;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.user.domain.User;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -17,16 +19,20 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 /**
  * 인앱 알림과 같은 트랜잭션에서 만들고 {@link EmailOutboxWorker}가 보내는 메일 한 통.
- * 본문은 넣을 때 렌더링해 저장하므로 보낼 때 공고·검토 데이터를 다시 읽지 않는다.
+ * 보완 메일은 사용자가 검토한 내용과 발송 직전의 근거가 모두 유효해야 한다.
  */
 @Entity
 @Table(name = "email_outbox", uniqueConstraints = {
@@ -43,8 +49,37 @@ public class EmailOutbox {
 	private static final int MAX_ERROR_LENGTH = 500;
 
 	public enum Status {
-		PENDING, SENDING, SENT, FAILED, SKIPPED
+		PENDING, SENDING, SENT, FAILED, SKIPPED, WAITING_APPROVAL, REJECTED, CANCELLED
 	}
+
+	public enum Action {
+		APPROVE, REJECT, CANCEL;
+
+		// 숫자 0 등을 열거형 순서로 해석해 승인 처리하지 않는다.
+		@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+		public static Action parse(String action) {
+			return valueOf(action);
+		}
+	}
+
+	public static final Duration CANCELLATION_WINDOW = Duration.ofSeconds(30);
+
+	@Version
+	@ColumnDefault("0")
+	@Column(name = "revision", nullable = false)
+	private long revision;
+
+	@Column(name = "simulated")
+	private Boolean simulated;
+
+	@Column(name = "approved_at")
+	private Instant approvedAt;
+
+	@Column(name = "rejected_at")
+	private Instant rejectedAt;
+
+	@Column(name = "cancelled_at")
+	private Instant cancelledAt;
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -131,6 +166,7 @@ public class EmailOutbox {
 			String textBody,
 			String htmlBody,
 			Instant expiresAt,
+			boolean simulated,
 			Instant now
 	) {
 		Instant created = micros(Objects.requireNonNull(now, "now"));
@@ -143,15 +179,90 @@ public class EmailOutbox {
 		this.subject = clamp(Objects.requireNonNull(subject, "subject"), MAX_SUBJECT_LENGTH);
 		this.textBody = Objects.requireNonNull(textBody, "textBody");
 		this.htmlBody = htmlBody;
+		this.simulated = simulated;
 		this.expiresAt = expiresAt == null ? null : micros(expiresAt);
-		this.status = Status.PENDING;
+		if (requiresApproval()) {
+			Instant limit = created.plus(Duration.ofHours(24));
+			if (this.expiresAt == null || this.expiresAt.isAfter(limit)) {
+				this.expiresAt = limit;
+			}
+			this.status = Status.WAITING_APPROVAL;
+		} else {
+			this.status = Status.PENDING;
+		}
 		this.attemptCount = 0;
 		this.nextAttemptAt = created;
 		this.createdAt = created;
 		this.updatedAt = created;
 	}
 
+	public boolean requiresApproval() {
+		return NotificationType.AUTO_REVIEW_ACTION_REQUIRED.name().equals(templateCode);
+	}
+
+	public Instant cancelUntil() {
+		if (status != Status.PENDING || approvedAt == null || attemptCount != 0) {
+			return null;
+		}
+		return nextAttemptAt;
+	}
+
+	public List<Action> allowedActions(Instant now) {
+		if (!requiresApproval()) {
+			return List.of();
+		}
+		if (status == Status.WAITING_APPROVAL && approvedAt == null && attemptCount == 0
+				&& expiresAt != null && expiresAt.isAfter(now)) {
+			return List.of(Action.APPROVE, Action.REJECT);
+		}
+		if (cancelUntil() != null && now.isBefore(cancelUntil())) {
+			return List.of(Action.CANCEL);
+		}
+		return List.of();
+	}
+
+	public boolean repeatsDecision(Action action, long expectedRevision) {
+		if (revision != expectedRevision + 1) {
+			return false;
+		}
+		return switch (action) {
+			case APPROVE -> status == Status.PENDING && approvedAt != null && attemptCount == 0;
+			case REJECT -> status == Status.REJECTED;
+			case CANCEL -> status == Status.CANCELLED;
+		};
+	}
+
+	/** 행 잠금 후 호출한다. 같은 초안을 한 번만 변경하며 revision은 flush에서 증가한다. */
+	public boolean decide(Action action, long expectedRevision, Instant now) {
+		if (revision != expectedRevision || !allowedActions(now).contains(action)) {
+			return false;
+		}
+		Instant decided = micros(now);
+		switch (action) {
+			case APPROVE -> {
+				status = Status.PENDING;
+				approvedAt = decided;
+				nextAttemptAt = decided.plus(CANCELLATION_WINDOW);
+			}
+			case REJECT -> {
+				status = Status.REJECTED;
+				rejectedAt = decided;
+			}
+			case CANCEL -> {
+				status = Status.CANCELLED;
+				cancelledAt = decided;
+			}
+		}
+		updatedAt = decided;
+		return true;
+	}
+
 	void claim(Instant now, Instant lockUntil) {
+		boolean due = status == Status.PENDING && !nextAttemptAt.isAfter(now);
+		boolean abandoned = status == Status.SENDING && lockedUntil != null && lockedUntil.isBefore(now);
+		if ((!due && !abandoned) || (requiresApproval() && approvedAt == null)) {
+			throw new IllegalStateException("발송할 수 없는 메일입니다.");
+		}
 		this.status = Status.SENDING;
 		this.attemptCount++;
 		this.lockedUntil = micros(lockUntil);
@@ -181,7 +292,7 @@ public class EmailOutbox {
 		this.updatedAt = micros(now);
 	}
 
-	void markSkipped(Instant now, String reason) {
+	public void markSkipped(Instant now, String reason) {
 		this.status = Status.SKIPPED;
 		this.lockedUntil = null;
 		this.lastError = clamp(reason, MAX_ERROR_LENGTH);
