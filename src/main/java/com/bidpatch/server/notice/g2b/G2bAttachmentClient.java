@@ -1,6 +1,8 @@
 package com.bidpatch.server.notice.g2b;
 
 import com.bidpatch.server.notice.domain.Notice;
+import com.bidpatch.server.notice.exception.G2bLookupException;
+import com.bidpatch.server.notice.exception.NoticeCollectionException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;

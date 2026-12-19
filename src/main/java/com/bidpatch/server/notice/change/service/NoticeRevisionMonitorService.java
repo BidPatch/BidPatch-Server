@@ -2,12 +2,12 @@ package com.bidpatch.server.notice.change.service;
 
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
 import com.bidpatch.server.notice.domain.Notice;
-import com.bidpatch.server.notice.g2b.G2bLookupException;
+import com.bidpatch.server.notice.exception.G2bLookupException;
+import com.bidpatch.server.notice.exception.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.notice.g2b.G2bNoticeSnapshot;
-import com.bidpatch.server.notice.g2b.NoticeCollectionException;
-import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
+import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;

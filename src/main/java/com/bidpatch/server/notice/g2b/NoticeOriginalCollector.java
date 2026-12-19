@@ -1,5 +1,6 @@
 package com.bidpatch.server.notice.g2b;
 
+import com.bidpatch.server.notice.exception.NoticeCollectionException;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;

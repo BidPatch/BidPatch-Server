@@ -1,4 +1,4 @@
-package com.bidpatch.server.notice.g2b;
+package com.bidpatch.server.notice.exception;
 
 public class G2bLookupException extends RuntimeException {
 	private final Reason reason;

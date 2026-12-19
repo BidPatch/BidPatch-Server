@@ -1,5 +1,6 @@
 package com.bidpatch.server.mail;
 
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.core.io.ClassPathResource;

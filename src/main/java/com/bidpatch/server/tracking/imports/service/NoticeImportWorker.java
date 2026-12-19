@@ -1,16 +1,16 @@
 package com.bidpatch.server.tracking.imports.service;
 
 import com.bidpatch.server.notice.domain.Notice;
-import com.bidpatch.server.notice.g2b.G2bLookupException;
+import com.bidpatch.server.notice.exception.G2bLookupException;
+import com.bidpatch.server.notice.exception.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.notice.g2b.G2bNoticeSnapshot;
-import com.bidpatch.server.notice.g2b.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notification.service.NotificationDispatchService;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
-import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem.Outcome;
+import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportItemRepository;
 import com.bidpatch.server.tracking.imports.repository.NoticeImportRepository;
 import com.bidpatch.server.tracking.imports.service.NoticeImportCollectionService.CollectionResult;

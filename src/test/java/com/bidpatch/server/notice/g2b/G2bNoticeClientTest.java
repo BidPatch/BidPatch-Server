@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.bidpatch.server.notice.domain.Notice;
+import com.bidpatch.server.notice.exception.G2bLookupException;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;

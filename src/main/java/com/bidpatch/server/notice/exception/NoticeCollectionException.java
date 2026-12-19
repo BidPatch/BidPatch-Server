@@ -1,4 +1,4 @@
-package com.bidpatch.server.notice.g2b;
+package com.bidpatch.server.notice.exception;
 
 public class NoticeCollectionException extends RuntimeException {
 	private final String code;

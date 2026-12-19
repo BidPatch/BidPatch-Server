@@ -6,6 +6,7 @@ import com.bidpatch.server.analysis.dto.AnalysisNoticeEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisRevisionChange;
 import com.bidpatch.server.analysis.dto.AnalysisSubmissionUnit;
 import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.change.domain.ChangeItem;
 import com.bidpatch.server.notice.change.domain.ChecklistItemIds;
@@ -88,7 +89,7 @@ public class RevisionAnalysisService {
 			return;
 		}
 		if (result == null) {
-			throw new RevisionAnalysisValidationException("정정 비교 분석 결과가 비어 있습니다.");
+			throw new AnalysisResultValidationException("정정 비교 분석 결과가 비어 있습니다.");
 		}
 
 		Long expectedFromVersionId = noticeChange.getFromVersion().getId();
@@ -96,10 +97,10 @@ public class RevisionAnalysisService {
 		Long actualFromVersionId = parsePositiveId(result.fromVersionId(), "fromVersionId");
 		Long actualToVersionId = parsePositiveId(result.toVersionId(), "toVersionId");
 		if (!expectedFromVersionId.equals(actualFromVersionId) || !expectedToVersionId.equals(actualToVersionId)) {
-			throw new RevisionAnalysisValidationException("정정 비교 분석 결과의 공고 버전 ID가 일치하지 않습니다.");
+			throw new AnalysisResultValidationException("정정 비교 분석 결과의 공고 버전 ID가 일치하지 않습니다.");
 		}
 		if (result.changes() == null || result.checklistItems() == null || result.submissionUnits() == null) {
-			throw new RevisionAnalysisValidationException("정정 변경 내역, 체크리스트 항목 또는 제출 단위가 누락되었습니다.");
+			throw new AnalysisResultValidationException("정정 변경 내역, 체크리스트 항목 또는 제출 단위가 누락되었습니다.");
 		}
 
 		Set<Long> fromAttachments = attachmentIds(expectedFromVersionId);
@@ -158,7 +159,7 @@ public class RevisionAnalysisService {
 			for (Integer position : draft.newItemPositions()) {
 				Long savedId = savedItemIdByPosition.get(position);
 				if (savedId == null) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"저장된 체크리스트에서 변경 내역의 항목 순번을 찾을 수 없습니다: " + position);
 				}
 				afterIds.add(savedId);
@@ -211,10 +212,10 @@ public class RevisionAnalysisService {
 			AnalysisChecklistItem raw = rawItems.get(index);
 			int expectedPosition = index + 1;
 			if (raw == null) {
-				throw new RevisionAnalysisValidationException("체크리스트 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("체크리스트 항목이 비어 있습니다.");
 			}
 			if (raw.position() == null || raw.position() != expectedPosition) {
-				throw new RevisionAnalysisValidationException("체크리스트 position은 1부터 연속이어야 합니다.");
+				throw new AnalysisResultValidationException("체크리스트 position은 1부터 연속이어야 합니다.");
 			}
 
 			ChecklistItem previousItem = null;
@@ -222,18 +223,18 @@ public class RevisionAnalysisService {
 				Long previousId = parsePositiveId(raw.previousItemId(), "checklistItems.previousItemId");
 				previousItem = previousItemsById.get(previousId);
 				if (previousItem == null) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"이전 체크리스트에 존재하지 않는 previousItemId입니다: " + previousId);
 				}
 				if (!usedPreviousIds.add(previousId)) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"previousItemId는 새 체크리스트 항목에 한 번만 연결할 수 있습니다: " + previousId);
 				}
 			}
 
 			String title = requireNonBlank(raw.title(), "체크리스트 항목 제목");
 			if (title.length() > MAX_TITLE_LENGTH) {
-				throw new RevisionAnalysisValidationException("체크리스트 항목 제목 길이가 상한을 초과했습니다.");
+				throw new AnalysisResultValidationException("체크리스트 항목 제목 길이가 상한을 초과했습니다.");
 			}
 			List<String> requiredDocuments = validateRequiredDocuments(raw.requiredDocuments());
 			List<NoticeEvidence> evidence = validateChecklistEvidence(
@@ -272,11 +273,11 @@ public class RevisionAnalysisService {
 		Set<UnitCode> seenCodes = new HashSet<>();
 		for (AnalysisSubmissionUnit raw : rawUnits) {
 			if (raw == null) {
-				throw new RevisionAnalysisValidationException("제출 단위 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("제출 단위 항목이 비어 있습니다.");
 			}
 			UnitCode code = parseUnitCode(raw.unitCode());
 			if (!seenCodes.add(code)) {
-				throw new RevisionAnalysisValidationException("제출 단위 코드가 중복되었습니다: " + code);
+				throw new AnalysisResultValidationException("제출 단위 코드가 중복되었습니다: " + code);
 			}
 			String label = requireNonBlank(raw.label(), "제출 단위 이름");
 			List<NoticeEvidence> evidence = validateEvidenceForVersions(
@@ -304,25 +305,25 @@ public class RevisionAnalysisService {
 		List<ValidatedChangeDraft> drafts = new ArrayList<>(rawChanges.size());
 		for (AnalysisRevisionChange raw : rawChanges) {
 			if (raw == null) {
-				throw new RevisionAnalysisValidationException("정정 변경 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("정정 변경 항목이 비어 있습니다.");
 			}
 			ChangeItem.Category category = parseCategory(raw.category());
 			ChangeItem.Kind kind = parseKind(raw.kind());
 			String summary = requireNonBlank(raw.summary(), "정정 변경 요약");
 
 			if (raw.previousItemIds() == null || raw.newItemPositions() == null) {
-				throw new RevisionAnalysisValidationException("정정 변경의 체크리스트 참조 배열이 누락되었습니다.");
+				throw new AnalysisResultValidationException("정정 변경의 체크리스트 참조 배열이 누락되었습니다.");
 			}
 			List<Long> previousIds = new ArrayList<>(raw.previousItemIds().size());
 			Set<Long> seenPreviousIds = new HashSet<>();
 			for (String rawPreviousId : raw.previousItemIds()) {
 				Long parsedId = parsePositiveId(rawPreviousId, "changes.previousItemIds");
 				if (!previousItemsById.containsKey(parsedId)) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"변경 내역에 존재하지 않는 이전 체크리스트 항목 ID가 있습니다: " + parsedId);
 				}
 				if (!seenPreviousIds.add(parsedId)) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"변경 내역의 previousItemIds에 중복 ID가 있습니다: " + parsedId);
 				}
 				previousIds.add(parsedId);
@@ -332,28 +333,28 @@ public class RevisionAnalysisService {
 			Set<Integer> seenPositions = new HashSet<>();
 			for (Integer position : raw.newItemPositions()) {
 				if (position == null || !draftItemsByPosition.containsKey(position)) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"변경 내역의 newItemPositions가 유효한 체크리스트 순번이 아닙니다: " + position);
 				}
 				if (!seenPositions.add(position)) {
-					throw new RevisionAnalysisValidationException(
+					throw new AnalysisResultValidationException(
 							"변경 내역의 newItemPositions에 중복 순번이 있습니다: " + position);
 				}
 				newPositions.add(position);
 			}
 
 			if (kind == ChangeItem.Kind.ADDED && !previousIds.isEmpty()) {
-				throw new RevisionAnalysisValidationException("ADDED 변경에는 previousItemIds를 지정할 수 없습니다.");
+				throw new AnalysisResultValidationException("ADDED 변경에는 previousItemIds를 지정할 수 없습니다.");
 			}
 			if (kind == ChangeItem.Kind.REMOVED && !newPositions.isEmpty()) {
-				throw new RevisionAnalysisValidationException("REMOVED 변경에는 newItemPositions를 지정할 수 없습니다.");
+				throw new AnalysisResultValidationException("REMOVED 변경에는 newItemPositions를 지정할 수 없습니다.");
 			}
 			if (kind == ChangeItem.Kind.UPDATED && !previousIds.isEmpty()) {
 				for (Integer position : newPositions) {
 					ChecklistItem linkedItem = draftItemsByPosition.get(position);
 					if (linkedItem.getPreviousItem() != null
 							&& !seenPreviousIds.contains(linkedItem.getPreviousItem().getId())) {
-						throw new RevisionAnalysisValidationException(
+						throw new AnalysisResultValidationException(
 								"변경 내역과 새 체크리스트 항목의 이전 요건 ID가 일치하지 않습니다.");
 					}
 				}
@@ -376,7 +377,7 @@ public class RevisionAnalysisService {
 					previousItemsById
 			);
 			if (kind == ChangeItem.Kind.UPDATED && beforeEvidence.isEmpty()) {
-				throw new RevisionAnalysisValidationException("UPDATED 변경에는 변경 전 원문 근거가 필요합니다.");
+				throw new AnalysisResultValidationException("UPDATED 변경에는 변경 전 원문 근거가 필요합니다.");
 			}
 
 			drafts.add(new ValidatedChangeDraft(
@@ -401,7 +402,7 @@ public class RevisionAnalysisService {
 			ChecklistItem previousItem
 	) {
 		if (rawEvidence == null || rawEvidence.isEmpty()) {
-			throw new RevisionAnalysisValidationException("체크리스트 항목의 원문 근거가 누락되었습니다.");
+			throw new AnalysisResultValidationException("체크리스트 항목의 원문 근거가 누락되었습니다.");
 		}
 		Set<NoticeEvidence> allowedCarriedEvidence = previousItem != null && previousItem.getEvidence() != null
 				? new HashSet<>(previousItem.getEvidence())
@@ -416,7 +417,7 @@ public class RevisionAnalysisService {
 				result.add(parsed);
 				continue;
 			}
-			throw new RevisionAnalysisValidationException(
+			throw new AnalysisResultValidationException(
 					"체크리스트 항목의 원문 근거 버전 또는 첨부 ID가 올바르지 않습니다.");
 		}
 		return List.copyOf(result);
@@ -431,7 +432,7 @@ public class RevisionAnalysisService {
 			Map<Long, ChecklistItem> previousItemsById
 	) {
 		if (rawEvidence == null) {
-			throw new RevisionAnalysisValidationException("변경 전 원문 근거 배열이 누락되었습니다.");
+			throw new AnalysisResultValidationException("변경 전 원문 근거 배열이 누락되었습니다.");
 		}
 		Set<NoticeEvidence> allowedStoredEvidence = new HashSet<>();
 		if (kind == ChangeItem.Kind.UPDATED || kind == ChangeItem.Kind.REMOVED) {
@@ -451,7 +452,7 @@ public class RevisionAnalysisService {
 				result.add(parsed);
 				continue;
 			}
-			throw new RevisionAnalysisValidationException(
+			throw new AnalysisResultValidationException(
 					"변경 전 원문 근거는 직전 공고 버전 또는 연결된 이전 요건의 근거여야 합니다.");
 		}
 		return List.copyOf(result);
@@ -466,7 +467,7 @@ public class RevisionAnalysisService {
 			boolean allowEmpty
 	) {
 		if (rawEvidence == null || (!allowEmpty && rawEvidence.isEmpty())) {
-			throw new RevisionAnalysisValidationException("원문 근거가 누락되었습니다.");
+			throw new AnalysisResultValidationException("원문 근거가 누락되었습니다.");
 		}
 		List<NoticeEvidence> result = new ArrayList<>(rawEvidence.size());
 		for (AnalysisNoticeEvidence raw : rawEvidence) {
@@ -475,7 +476,7 @@ public class RevisionAnalysisService {
 			boolean matchesFrom = optionalFromVersionId != null
 					&& isValidForVersion(parsed, optionalFromVersionId, fromAttachments);
 			if (!matchesTo && !matchesFrom) {
-				throw new RevisionAnalysisValidationException("원문 근거의 공고 버전 ID 또는 첨부 ID가 올바르지 않습니다.");
+				throw new AnalysisResultValidationException("원문 근거의 공고 버전 ID 또는 첨부 ID가 올바르지 않습니다.");
 			}
 			result.add(parsed);
 		}
@@ -495,7 +496,7 @@ public class RevisionAnalysisService {
 
 	private static NoticeEvidence parseEvidence(AnalysisNoticeEvidence raw) {
 		if (raw == null) {
-			throw new RevisionAnalysisValidationException("원문 근거 항목이 비어 있습니다.");
+			throw new AnalysisResultValidationException("원문 근거 항목이 비어 있습니다.");
 		}
 		Long versionId = parsePositiveId(raw.noticeVersionId(), "evidence.noticeVersionId");
 		Long attachmentId = raw.attachmentId() == null
@@ -508,7 +509,7 @@ public class RevisionAnalysisService {
 
 	private static List<String> validateRequiredDocuments(List<String> rawDocuments) {
 		if (rawDocuments == null) {
-			throw new RevisionAnalysisValidationException("필요 서류 목록이 누락되었습니다.");
+			throw new AnalysisResultValidationException("필요 서류 목록이 누락되었습니다.");
 		}
 		List<String> normalized = new ArrayList<>(rawDocuments.size());
 		for (String name : rawDocuments) {
@@ -519,55 +520,55 @@ public class RevisionAnalysisService {
 
 	private static UnitCode parseUnitCode(String rawCode) {
 		if (rawCode == null || rawCode.isBlank()) {
-			throw new RevisionAnalysisValidationException("제출 단위 코드가 비어 있습니다.");
+			throw new AnalysisResultValidationException("제출 단위 코드가 비어 있습니다.");
 		}
 		try {
 			return UnitCode.valueOf(rawCode.strip());
 		} catch (IllegalArgumentException exception) {
-			throw new RevisionAnalysisValidationException("허용되지 않은 제출 단위 코드입니다: " + rawCode);
+			throw new AnalysisResultValidationException("허용되지 않은 제출 단위 코드입니다: " + rawCode);
 		}
 	}
 
 	private static ChangeItem.Category parseCategory(String rawCategory) {
 		if (rawCategory == null || rawCategory.isBlank()) {
-			throw new RevisionAnalysisValidationException("정정 변경 분류가 비어 있습니다.");
+			throw new AnalysisResultValidationException("정정 변경 분류가 비어 있습니다.");
 		}
 		try {
 			return ChangeItem.Category.valueOf(rawCategory.strip());
 		} catch (IllegalArgumentException exception) {
-			throw new RevisionAnalysisValidationException("허용되지 않은 정정 변경 분류입니다: " + rawCategory);
+			throw new AnalysisResultValidationException("허용되지 않은 정정 변경 분류입니다: " + rawCategory);
 		}
 	}
 
 	private static ChangeItem.Kind parseKind(String rawKind) {
 		if (rawKind == null || rawKind.isBlank()) {
-			throw new RevisionAnalysisValidationException("정정 변경 유형이 비어 있습니다.");
+			throw new AnalysisResultValidationException("정정 변경 유형이 비어 있습니다.");
 		}
 		try {
 			return ChangeItem.Kind.valueOf(rawKind.strip());
 		} catch (IllegalArgumentException exception) {
-			throw new RevisionAnalysisValidationException("허용되지 않은 정정 변경 유형입니다: " + rawKind);
+			throw new AnalysisResultValidationException("허용되지 않은 정정 변경 유형입니다: " + rawKind);
 		}
 	}
 
 	private static Long parsePositiveId(String raw, String fieldName) {
 		if (raw == null || raw.isBlank()) {
-			throw new RevisionAnalysisValidationException(fieldName + " 값이 비어 있습니다.");
+			throw new AnalysisResultValidationException(fieldName + " 값이 비어 있습니다.");
 		}
 		try {
 			long parsed = Long.parseLong(raw.strip());
 			if (parsed <= 0) {
-				throw new RevisionAnalysisValidationException(fieldName + " 값은 양수여야 합니다.");
+				throw new AnalysisResultValidationException(fieldName + " 값은 양수여야 합니다.");
 			}
 			return parsed;
 		} catch (NumberFormatException exception) {
-			throw new RevisionAnalysisValidationException(fieldName + " 형식이 올바르지 않습니다.");
+			throw new AnalysisResultValidationException(fieldName + " 형식이 올바르지 않습니다.");
 		}
 	}
 
 	private static String requireNonBlank(String value, String label) {
 		if (value == null || value.isBlank()) {
-			throw new RevisionAnalysisValidationException(label + "이(가) 비어 있습니다.");
+			throw new AnalysisResultValidationException(label + "이(가) 비어 있습니다.");
 		}
 		return value.strip();
 	}

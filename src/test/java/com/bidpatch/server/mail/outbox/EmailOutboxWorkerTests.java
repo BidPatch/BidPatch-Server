@@ -9,9 +9,9 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-import com.bidpatch.server.mail.EmailDeliveryException;
 import com.bidpatch.server.mail.EmailMessage;
 import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.repository.UserRepository;
 import java.time.Duration;

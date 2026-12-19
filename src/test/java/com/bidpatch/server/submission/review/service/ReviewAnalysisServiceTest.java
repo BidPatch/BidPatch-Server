@@ -14,6 +14,7 @@ import com.bidpatch.server.analysis.dto.AnalysisDocumentEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisNoticeEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisReviewItem;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.domain.ChecklistItem;
@@ -288,7 +289,7 @@ class ReviewAnalysisServiceTest {
 						List.of(new AnalysisDocumentEvidence("999", "1쪽", "다른 문서")))
 		));
 		assertThatThrownBy(() -> service.applyDocumentReviewResult(review, foreignDoc, NOW))
-				.isInstanceOf(ReviewAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		// Notice evidence not matching stored checklist item
 		DocumentReviewAnalysisResult forgedNotice = new DocumentReviewAnalysisResult("600", List.of(
@@ -297,7 +298,7 @@ class ReviewAnalysisServiceTest {
 						List.of(validDocRef))
 		));
 		assertThatThrownBy(() -> service.applyDocumentReviewResult(review, forgedNotice, NOW))
-				.isInstanceOf(ReviewAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		// Missing nextAction for NEEDS_UPDATE
 		DocumentReviewAnalysisResult blankAction = new DocumentReviewAnalysisResult("600", List.of(
@@ -305,19 +306,19 @@ class ReviewAnalysisServiceTest {
 						List.of(validDocRef))
 		));
 		assertThatThrownBy(() -> service.applyDocumentReviewResult(review, blankAction, NOW))
-				.isInstanceOf(ReviewAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		// Missing documentEvidence for SATISFIED
 		DocumentReviewAnalysisResult emptyDocEvidence = new DocumentReviewAnalysisResult("600", List.of(
 				new AnalysisReviewItem("701", "SATISFIED", "확인", null, List.of(validNoticeRef), List.of())
 		));
 		assertThatThrownBy(() -> service.applyDocumentReviewResult(review, emptyDocEvidence, NOW))
-				.isInstanceOf(ReviewAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		// Missing checklist item coverage
 		DocumentReviewAnalysisResult incomplete = new DocumentReviewAnalysisResult("600", List.of());
 		assertThatThrownBy(() -> service.applyDocumentReviewResult(review, incomplete, NOW))
-				.isInstanceOf(ReviewAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		verify(reviewItemRepository, never()).saveAll(anyList());
 		assertThat(review.getStatus()).isEqualTo(Review.Status.QUEUED);

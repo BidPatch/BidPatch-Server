@@ -1,6 +1,5 @@
 package com.bidpatch.server.analysis.client;
 
-import com.bidpatch.server.analysis.client.FastApiClientException.Kind;
 import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
@@ -9,6 +8,8 @@ import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
 import com.bidpatch.server.analysis.dto.SubmitDocumentReviewRequest;
 import com.bidpatch.server.analysis.dto.SubmitInitialChecklistRequest;
 import com.bidpatch.server.analysis.dto.SubmitRevisionRequest;
+import com.bidpatch.server.analysis.exception.FastApiClientException.Kind;
+import com.bidpatch.server.analysis.exception.FastApiClientException;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import java.io.IOException;
 import java.net.URI;

@@ -1,8 +1,8 @@
 package com.bidpatch.server.mail.outbox;
 
-import com.bidpatch.server.mail.EmailDeliveryException;
 import com.bidpatch.server.mail.EmailMessage;
 import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import com.bidpatch.server.user.domain.User;

@@ -4,12 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.bidpatch.server.analysis.client.FastApiAnalysisClient.RawResponse;
-import com.bidpatch.server.analysis.client.FastApiClientException.Kind;
 import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
 import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
+import com.bidpatch.server.analysis.exception.FastApiClientException.Kind;
+import com.bidpatch.server.analysis.exception.FastApiClientException;
 import java.io.IOException;
 import java.net.URI;
 import java.util.concurrent.atomic.AtomicReference;

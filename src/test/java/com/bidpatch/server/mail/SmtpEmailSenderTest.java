@@ -1,5 +1,6 @@
 package com.bidpatch.server.mail;
 
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
 import jakarta.mail.Address;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;

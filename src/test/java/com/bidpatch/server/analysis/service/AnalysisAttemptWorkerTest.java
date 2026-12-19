@@ -10,23 +10,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.bidpatch.server.analysis.client.FastApiAnalysisClient;
-import com.bidpatch.server.analysis.client.FastApiClientException;
-import com.bidpatch.server.analysis.client.FastApiClientException.Kind;
 import com.bidpatch.server.analysis.domain.AnalysisAttempt;
 import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
 import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
+import com.bidpatch.server.analysis.exception.FastApiClientException.Kind;
+import com.bidpatch.server.analysis.exception.FastApiClientException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.change.domain.NoticeChange;
 import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
 import com.bidpatch.server.notice.change.service.RevisionAnalysisService;
-import com.bidpatch.server.notice.change.service.RevisionAnalysisValidationException;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
-import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisValidationException;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notification.service.NotificationDispatchService;
@@ -34,9 +33,8 @@ import com.bidpatch.server.shared.domain.FailureDetails;
 import com.bidpatch.server.submission.review.domain.Review;
 import com.bidpatch.server.submission.review.dto.StartReviewResponse;
 import com.bidpatch.server.submission.review.repository.ReviewRepository;
-import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisService.StartReviewOutcome;
-import com.bidpatch.server.submission.review.service.ReviewAnalysisValidationException;
+import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -240,7 +238,7 @@ class AnalysisAttemptWorkerTest {
 		when(client.getAnalysis("ana_bad"))
 				.thenReturn(new AnalysisStatusResponse("ana_bad", "INITIAL_CHECKLIST", "SUCCEEDED", resultNode, null));
 		when(client.parseInitialChecklistResult(resultNode)).thenReturn(parsed);
-		doThrow(new ChecklistAnalysisValidationException("버전 불일치"))
+		doThrow(new AnalysisResultValidationException("버전 불일치"))
 				.when(checklistAnalysisService).applyInitialChecklistResult(eq(checklist), eq(parsed), eq(NOW));
 
 		worker.processNext();
@@ -304,7 +302,7 @@ class AnalysisAttemptWorkerTest {
 		when(client.getAnalysis("ana_rev_invalid"))
 				.thenReturn(new AnalysisStatusResponse("ana_rev_invalid", "DOCUMENT_REVIEW", "SUCCEEDED", badNode, null));
 		when(client.parseDocumentReviewResult(badNode)).thenReturn(parsed);
-		doThrow(new ReviewAnalysisValidationException("고정되지 않은 문서 ID"))
+		doThrow(new AnalysisResultValidationException("고정되지 않은 문서 ID"))
 				.when(reviewAnalysisService).applyDocumentReviewResult(eq(review), eq(parsed), eq(NOW));
 
 		worker.processNext();
@@ -393,7 +391,7 @@ class AnalysisAttemptWorkerTest {
 		when(client.getAnalysis("ana_chg_bad"))
 				.thenReturn(new AnalysisStatusResponse("ana_chg_bad", "REVISION", "SUCCEEDED", badNode, null));
 		when(client.parseRevisionResult(badNode)).thenReturn(parsed);
-		doThrow(new RevisionAnalysisValidationException("정정 근거 불일치"))
+		doThrow(new AnalysisResultValidationException("정정 근거 불일치"))
 				.when(revisionAnalysisService).applyRevisionResult(eq(noticeChange), eq(v2Checklist), eq(parsed), eq(NOW));
 
 		worker.processNext();

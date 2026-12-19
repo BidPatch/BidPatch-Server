@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.bidpatch.server.notice.domain.Notice;
+import com.bidpatch.server.notice.exception.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedAttachment;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.Download;

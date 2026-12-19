@@ -15,6 +15,7 @@ import com.bidpatch.server.analysis.dto.AnalysisNoticeEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisRevisionChange;
 import com.bidpatch.server.analysis.dto.AnalysisSubmissionUnit;
 import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.change.domain.ChangeItem;
 import com.bidpatch.server.notice.change.domain.NoticeChange;
@@ -268,7 +269,7 @@ class RevisionAnalysisServiceTest {
 				List.of()
 		);
 		assertThatThrownBy(() -> service.applyRevisionResult(changeV2ToV3, v3Checklist, badAfterEvidence, NOW))
-				.isInstanceOf(RevisionAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		// ADDED with non-empty previousItemIds
 		RevisionAnalysisResult addedWithPrev = new RevisionAnalysisResult(
@@ -287,7 +288,7 @@ class RevisionAnalysisServiceTest {
 				List.of()
 		);
 		assertThatThrownBy(() -> service.applyRevisionResult(changeV2ToV3, v3Checklist, addedWithPrev, NOW))
-				.isInstanceOf(RevisionAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		// Duplicate previousItemId across two checklist items
 		RevisionAnalysisResult dupPrevItem = new RevisionAnalysisResult(
@@ -303,7 +304,7 @@ class RevisionAnalysisServiceTest {
 				List.of()
 		);
 		assertThatThrownBy(() -> service.applyRevisionResult(changeV2ToV3, v3Checklist, dupPrevItem, NOW))
-				.isInstanceOf(RevisionAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		verify(checklistItemRepository, never()).saveAllAndFlush(anyList());
 	}

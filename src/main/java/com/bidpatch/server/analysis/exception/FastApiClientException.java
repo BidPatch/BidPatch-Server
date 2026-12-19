@@ -1,4 +1,4 @@
-package com.bidpatch.server.analysis.client;
+package com.bidpatch.server.analysis.exception;
 
 import com.bidpatch.server.shared.domain.FailureDetails;
 import java.util.Objects;

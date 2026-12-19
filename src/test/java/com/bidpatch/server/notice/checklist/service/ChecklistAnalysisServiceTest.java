@@ -13,6 +13,7 @@ import com.bidpatch.server.analysis.dto.AnalysisChecklistItem;
 import com.bidpatch.server.analysis.dto.AnalysisNoticeEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisSubmissionUnit;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.domain.ChecklistItem;
@@ -128,7 +129,7 @@ class ChecklistAnalysisServiceTest {
 
 		InitialChecklistAnalysisResult wrongVersion = new InitialChecklistAnalysisResult("999", List.of(), List.of());
 		assertThatThrownBy(() -> service.applyInitialChecklistResult(checklist, wrongVersion, now))
-				.isInstanceOf(ChecklistAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		InitialChecklistAnalysisResult unknownAttachment = new InitialChecklistAnalysisResult(
 				"101",
@@ -140,7 +141,7 @@ class ChecklistAnalysisServiceTest {
 				List.of()
 		);
 		assertThatThrownBy(() -> service.applyInitialChecklistResult(checklist, unknownAttachment, now))
-				.isInstanceOf(ChecklistAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 
 		InitialChecklistAnalysisResult duplicateUnit = new InitialChecklistAnalysisResult(
 				"101",
@@ -153,7 +154,7 @@ class ChecklistAnalysisServiceTest {
 				)
 		);
 		assertThatThrownBy(() -> service.applyInitialChecklistResult(checklist, duplicateUnit, now))
-				.isInstanceOf(ChecklistAnalysisValidationException.class);
+				.isInstanceOf(AnalysisResultValidationException.class);
 	}
 
 	private static NoticeVersion version(Long id, int number) {

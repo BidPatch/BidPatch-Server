@@ -1,14 +1,14 @@
 package com.bidpatch.server.user.service;
 
-import com.bidpatch.server.mail.EmailDeliveryException;
 import com.bidpatch.server.mail.EmailSender;
 import com.bidpatch.server.mail.EmailTemplates;
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
 import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.dto.EmailVerificationResponse;
 import com.bidpatch.server.user.dto.EmailVerificationTokenResponse;
-import com.bidpatch.server.user.repository.EmailVerificationRepository;
 import com.bidpatch.server.user.repository.EmailVerificationRepository.VerifyResult;
+import com.bidpatch.server.user.repository.EmailVerificationRepository;
 import com.bidpatch.server.user.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
