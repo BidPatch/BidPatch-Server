@@ -21,7 +21,6 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,8 +60,6 @@ public class NoticeImportWorker {
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
-	@Scheduled(fixedDelayString = "${bidpatch.import.poll-delay-ms:2000}",
-			initialDelayString = "${bidpatch.import.poll-delay-ms:2000}")
 	public void processNext() {
 		if (!g2bNoticeClient.isConfigured()) {
 			return;

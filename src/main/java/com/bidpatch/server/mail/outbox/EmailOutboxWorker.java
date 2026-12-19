@@ -18,7 +18,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -81,8 +80,6 @@ public class EmailOutboxWorker {
 		this.maxAttempts = Math.max(1, maxAttempts);
 	}
 
-	@Scheduled(fixedDelayString = "${bidpatch.mail.outbox.poll-delay-ms:5000}",
-			initialDelayString = "${bidpatch.mail.outbox.poll-delay-ms:5000}")
 	public void poll() {
 		if (!enabled) {
 			return;
@@ -94,7 +91,6 @@ public class EmailOutboxWorker {
 		}
 	}
 
-	@Scheduled(cron = "${bidpatch.mail.outbox.cleanup-cron:0 30 4 * * *}", zone = "Asia/Seoul")
 	public void cleanupScheduled() {
 		if (!enabled) {
 			return;

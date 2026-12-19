@@ -35,7 +35,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -141,8 +140,6 @@ public class AnalysisAttemptWorker {
 		this.clock = clock;
 	}
 
-	@Scheduled(fixedDelayString = "${bidpatch.analysis.poll-delay-ms:2000}",
-			initialDelayString = "${bidpatch.analysis.poll-delay-ms:2000}")
 	public void processNext() {
 		if (!fastApiAnalysisClient.isConfigured()) {
 			return;
