@@ -15,6 +15,7 @@ import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.shared.domain.FailureDetails;
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.dto.NoticeVersionPageResponse;
 import com.bidpatch.server.tracking.dto.TrackedNoticePageResponse;
@@ -175,9 +176,9 @@ class TrackedNoticeServiceTest {
 		assertThat(alreadyUntracked.getUntrackedAt()).isEqualTo(previouslyUntrackedAt);
 
 		assertThatThrownBy(() -> service().untrackTrackedNotice(2L, 20L))
-				.isInstanceOf(TrackedNoticeException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(error -> {
-					TrackedNoticeException exception = (TrackedNoticeException) error;
+					ApplicationException exception = (ApplicationException) error;
 					assertThat(exception.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
 					assertThat(exception.getCode()).isEqualTo("RESOURCE_NOT_FOUND");
 				});

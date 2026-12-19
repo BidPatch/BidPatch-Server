@@ -1,5 +1,7 @@
 package com.bidpatch.server.submission.document.service;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.dto.DocumentPageResponse;
 import com.bidpatch.server.submission.document.dto.DocumentResponse;
@@ -51,22 +53,22 @@ public class DocumentService {
 			MultipartFile file
 	) {
 		if (idempotencyKey == null || !IDEMPOTENCY_KEY_REGEX.matcher(idempotencyKey).matches()) {
-			throw DocumentException.invalidRequest("유효한 Idempotency-Key 헤더가 필요합니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "유효한 Idempotency-Key 헤더가 필요합니다.");
 		}
 		if (replacesDocumentId != null && replacesDocumentId <= 0) {
-			throw DocumentException.invalidRequest("replacesDocumentId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "replacesDocumentId 값이 올바르지 않습니다.");
 		}
 		// Reject unauthorized or inactive tracked notices before staging a large file to disk.
 		if (trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNull(trackedNoticeId, userId).isEmpty()) {
-			throw DocumentException.notFound();
+			throw documentNotFound();
 		}
 		// Pre-check replacement target only for new Idempotency-Keys so retries of already-completed replacements still replay.
 		if (replacesDocumentId != null
 				&& documentRepository.findByTrackedNoticeIdAndIdempotencyKey(trackedNoticeId, idempotencyKey).isEmpty()) {
 			Document target = documentRepository.findByIdAndTrackedNoticeId(replacesDocumentId, trackedNoticeId)
-					.orElseThrow(DocumentException::notFound);
+					.orElseThrow(() -> documentNotFound());
 			if (target.isDeleted() || documentRepository.existsByReplacesDocument_Id(target.getId())) {
-				throw DocumentException.documentNotCurrent();
+				throw new ApplicationException(ErrorCode.DOCUMENT_NOT_CURRENT);
 			}
 		}
 
@@ -83,7 +85,7 @@ public class DocumentService {
 		}
 
 		if (result == null) {
-			throw DocumentException.storageUnavailable();
+			throw storageUnavailable();
 		}
 		return result.response();
 	}
@@ -92,13 +94,13 @@ public class DocumentService {
 	public DocumentPageResponse getDocuments(Long userId, Long trackedNoticeId, Integer limit, Long cursor) {
 		int pageSize = limit == null ? DEFAULT_PAGE_SIZE : limit;
 		if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-			throw DocumentException.invalidRequest("limit은 1 이상 100 이하이어야 합니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "limit은 1 이상 100 이하이어야 합니다.");
 		}
 		if (cursor != null && cursor <= 0) {
-			throw DocumentException.invalidRequest("cursor 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "cursor 값이 올바르지 않습니다.");
 		}
 		if (trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNull(trackedNoticeId, userId).isEmpty()) {
-			throw DocumentException.notFound();
+			throw documentNotFound();
 		}
 
 		Pageable pageRequest = PageRequest.of(0, pageSize + 1);
@@ -120,9 +122,9 @@ public class DocumentService {
 	@Transactional
 	public void deleteDocument(Long userId, Long trackedNoticeId, Long documentId) {
 		trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(trackedNoticeId, userId)
-				.orElseThrow(DocumentException::notFound);
+				.orElseThrow(() -> documentNotFound());
 		Document document = documentRepository.findByIdAndTrackedNoticeId(documentId, trackedNoticeId)
-				.orElseThrow(DocumentException::notFound);
+				.orElseThrow(() -> documentNotFound());
 		if (document.isDeleted()) {
 			return;
 		}
@@ -132,12 +134,12 @@ public class DocumentService {
 	@Transactional(readOnly = true)
 	public DownloadedDocument downloadDocument(Long userId, Long trackedNoticeId, Long documentId) {
 		if (trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNull(trackedNoticeId, userId).isEmpty()) {
-			throw DocumentException.notFound();
+			throw documentNotFound();
 		}
 		Document document = documentRepository.findByIdAndTrackedNoticeId(documentId, trackedNoticeId)
-				.orElseThrow(DocumentException::notFound);
+				.orElseThrow(() -> documentNotFound());
 		if (document.isDeleted()) {
-			throw DocumentException.notFound();
+			throw documentNotFound();
 		}
 		return documentStorage.loadResource(document.getStorageKey(), document.getFileName());
 	}
@@ -151,14 +153,14 @@ public class DocumentService {
 			String fingerprint
 	) {
 		trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(trackedNoticeId, userId)
-				.orElseThrow(DocumentException::notFound);
+				.orElseThrow(() -> documentNotFound());
 
 		Optional<Document> existing = documentRepository.findByTrackedNoticeIdAndIdempotencyKey(
 				trackedNoticeId, idempotencyKey);
 		if (existing.isPresent()) {
 			Document previous = existing.get();
 			if (!fingerprint.equals(previous.getRequestFingerprint())) {
-				throw DocumentException.idempotencyConflict();
+				throw new ApplicationException(ErrorCode.IDEMPOTENCY_KEY_CONFLICT);
 			}
 			boolean isCurrent = !previous.isDeleted()
 					&& !documentRepository.existsByReplacesDocument_Id(previous.getId());
@@ -168,9 +170,9 @@ public class DocumentService {
 		Document target = null;
 		if (replacesDocumentId != null) {
 			target = documentRepository.findByIdAndTrackedNoticeId(replacesDocumentId, trackedNoticeId)
-					.orElseThrow(DocumentException::notFound);
+					.orElseThrow(() -> documentNotFound());
 			if (target.isDeleted() || documentRepository.existsByReplacesDocument_Id(target.getId())) {
-				throw DocumentException.documentNotCurrent();
+				throw new ApplicationException(ErrorCode.DOCUMENT_NOT_CURRENT);
 			}
 		}
 
@@ -178,7 +180,7 @@ public class DocumentService {
 		long replacedBytes = target == null ? 0L : target.getSizeBytes();
 		long retainedBytes = Math.max(0L, currentTotalBytes - replacedBytes);
 		if (staged.sizeBytes() > documentStorage.maxNoticeBytes() - retainedBytes) {
-			throw DocumentException.fileTooLarge("공고당 유효 서류 총 용량은 최대 300MB를 초과할 수 없습니다.");
+			throw new ApplicationException(ErrorCode.FILE_TOO_LARGE, "공고당 유효 서류 총 용량은 최대 300MB를 초과할 수 없습니다.");
 		}
 
 		DocumentStorage.CommittedFile committed = documentStorage.commitStaged(trackedNoticeId, staged);
@@ -232,4 +234,12 @@ public class DocumentService {
 	}
 
 	private record UploadResult(UploadDocumentResponse response, boolean created) {}
+
+	private static ApplicationException documentNotFound() {
+		return new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND, "요청한 서류 또는 추적 공고를 찾을 수 없습니다.");
+	}
+
+	private static ApplicationException storageUnavailable() {
+		return new ApplicationException(ErrorCode.SERVICE_UNAVAILABLE, "서류 파일을 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+	}
 }

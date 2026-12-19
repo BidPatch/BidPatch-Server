@@ -1,8 +1,9 @@
 package com.bidpatch.server.user.service;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -40,8 +41,8 @@ public class EmailVerificationRateLimiter {
 				return new Window(now.plus(WINDOW_DURATION), 1);
 			}
 			if (previous.count() >= LIMIT) {
-				throw new UserException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED",
-						"잠시 후 다시 시도해 주세요.", Duration.between(now, previous.ends()).toSeconds() + 1);
+				throw ApplicationException.withRetryAfter(ErrorCode.RATE_LIMIT_EXCEEDED,
+						Duration.between(now, previous.ends()).toSeconds() + 1);
 			}
 			return new Window(previous.ends(), previous.count() + 1);
 		});

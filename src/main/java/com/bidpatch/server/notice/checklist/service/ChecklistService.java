@@ -11,6 +11,8 @@ import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.shared.domain.FailureDetails;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.tracking.repository.OwnedTrackedNotice;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.util.List;
@@ -37,19 +39,19 @@ public class ChecklistService {
 
 	public ChecklistResponse getChecklist(Long userId, Long trackedNoticeId, Long noticeVersionId) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw ChecklistException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		if (noticeVersionId != null && noticeVersionId <= 0) {
-			throw ChecklistException.invalidRequest("noticeVersionId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "noticeVersionId 값이 올바르지 않습니다.");
 		}
 
 		OwnedTrackedNotice owned = trackedNoticeRepository.findOwnedActiveById(userId, trackedNoticeId)
-				.orElseThrow(ChecklistException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		Notice notice = owned.notice();
 
 		if (noticeVersionId != null) {
 			NoticeVersion requested = noticeVersionRepository.findByIdAndNotice_Id(noticeVersionId, notice.getId())
-					.orElseThrow(ChecklistException::notFound);
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 			return toResponse(requested);
 		}
 

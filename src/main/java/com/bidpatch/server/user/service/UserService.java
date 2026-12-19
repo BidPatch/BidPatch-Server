@@ -1,5 +1,7 @@
 package com.bidpatch.server.user.service;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.dto.LoginRequest;
 import com.bidpatch.server.user.dto.LoginResponse;
@@ -17,7 +19,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -70,10 +71,10 @@ public class UserService {
 		String displayName = request.name() == null ? "" : request.name().strip();
 		if (displayName.isEmpty() || displayName.codePointCount(0, displayName.length()) > 120
 				|| !validPasswordLength(request.password(), 8)) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
 		if (userRepository.existsByEmail(normalized)) {
-			throw UserException.duplicateEmail();
+			throw new ApplicationException(ErrorCode.EMAIL_ALREADY_EXISTS);
 		}
 		Instant emailVerifiedAt = null;
 		if (emailVerificationRequired) {
@@ -91,7 +92,7 @@ public class UserService {
 			for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
 				if (cause instanceof ConstraintViolationException violation && violation.getConstraintName() != null
 						&& violation.getConstraintName().toLowerCase(Locale.ROOT).endsWith("uk_users_email")) {
-					throw UserException.duplicateEmail();
+					throw new ApplicationException(ErrorCode.EMAIL_ALREADY_EXISTS);
 				}
 			}
 			throw ex;
@@ -114,7 +115,7 @@ public class UserService {
 	private UserSummary authenticate(String email, String password) {
 		String normalized = emailAddresses.normalize(email);
 		if (!validPasswordLength(password, 1)) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
 		try {
 			Authentication authentication = accountAuthenticationManager.authenticate(
@@ -122,24 +123,26 @@ public class UserService {
 			AccountPrincipal principal = (AccountPrincipal) authentication.getPrincipal();
 			return principal.user();
 		} catch (BadCredentialsException ex) {
-			throw new UserException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "이메일 또는 비밀번호를 확인해 주세요.");
+			throw new ApplicationException(ErrorCode.INVALID_CREDENTIALS);
 		} catch (AuthenticationServiceException ex) {
-			throw new UserException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "인증 서비스를 사용할 수 없습니다.");
+			throw new ApplicationException(ErrorCode.SERVICE_UNAVAILABLE, "인증 서비스를 사용할 수 없습니다.");
 		}
 	}
 
 	@Transactional
 	public UserSummary updateNotificationPreferences(Long userId, NotificationPreferencesRequest request) {
 		if (request == null || request.emailNotificationsEnabled() == null) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
-		User user = userRepository.findById(userId).orElseThrow(UserException::authRequired);
+		User user = userRepository.findById(userId)
+				.orElseThrow(() -> new ApplicationException(ErrorCode.AUTH_REQUIRED));
 		user.updateEmailNotifications(request.emailNotificationsEnabled());
 		return UserSummary.from(user);
 	}
 
 	public UserSummary getUserSummary(Long userId) {
-		return userRepository.findById(userId).map(UserSummary::from).orElseThrow(UserException::authRequired);
+		return userRepository.findById(userId).map(UserSummary::from)
+				.orElseThrow(() -> new ApplicationException(ErrorCode.AUTH_REQUIRED));
 	}
 
 	private boolean validPasswordLength(String value, int minimum) {

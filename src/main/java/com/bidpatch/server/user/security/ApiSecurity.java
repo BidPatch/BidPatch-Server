@@ -1,5 +1,6 @@
 package com.bidpatch.server.user.security;
 
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.repository.RedisTokenRepository;
 import com.bidpatch.server.user.web.AuthCookieSupport;
 import org.springframework.context.annotation.Bean;
@@ -59,9 +60,10 @@ class ApiSecurity {
 						.authenticationEntryPoint((request, response, error) -> {
 							boolean unavailable = error instanceof OAuth2AuthenticationException auth
 									&& "temporarily_unavailable".equals(auth.getError().getErrorCode());
-							int status = unavailable ? 503 : 401;
-							String code = unavailable ? "SERVICE_UNAVAILABLE" : "AUTH_REQUIRED";
-							String title = unavailable ? "Service Unavailable" : "Unauthorized";
+							ErrorCode errorCode = unavailable ? ErrorCode.SERVICE_UNAVAILABLE : ErrorCode.AUTH_REQUIRED;
+							int status = errorCode.getStatus().value();
+							String code = errorCode.getCode();
+							String title = errorCode.getStatus().getReasonPhrase();
 							response.setStatus(status);
 							response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
 							response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");

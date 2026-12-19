@@ -1,5 +1,7 @@
 package com.bidpatch.server.submission.document.service;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.submission.document.dto.DownloadedDocument;
 import java.io.IOException;
 import java.io.InputStream;
@@ -66,12 +68,12 @@ public class DocumentStorage {
 
 	public StagedDocument stagePdf(Long trackedNoticeId, MultipartFile file) {
 		if (file == null) {
-			throw DocumentException.invalidRequest("업로드할 파일을 선택해 주세요.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "업로드할 파일을 선택해 주세요.");
 		}
 		String fileName = sanitizePdfFileName(file.getOriginalFilename());
 		long declaredSize = file.getSize();
 		if (declaredSize > maxFileBytes) {
-			throw DocumentException.fileTooLarge("파일 용량은 최대 300MB까지 업로드할 수 있습니다.");
+			throw new ApplicationException(ErrorCode.FILE_TOO_LARGE);
 		}
 
 		Path noticeDirectory = noticeDirectory(trackedNoticeId);
@@ -93,7 +95,7 @@ public class DocumentStorage {
 					}
 					totalBytes += read;
 					if (totalBytes > maxFileBytes) {
-						throw DocumentException.fileTooLarge("파일 용량은 최대 300MB까지 업로드할 수 있습니다.");
+						throw new ApplicationException(ErrorCode.FILE_TOO_LARGE);
 					}
 					if (headerRead < PDF_SIGNATURE.length) {
 						int copyLength = Math.min(read, PDF_SIGNATURE.length - headerRead);
@@ -106,21 +108,21 @@ public class DocumentStorage {
 			}
 
 			if (totalBytes == 0) {
-				throw DocumentException.invalidRequest("내용이 비어 있는 파일은 업로드할 수 없습니다.");
+				throw new ApplicationException(ErrorCode.INVALID_REQUEST, "내용이 비어 있는 파일은 업로드할 수 없습니다.");
 			}
 			if (headerRead < PDF_SIGNATURE.length || totalBytes <= PDF_SIGNATURE.length
 					|| !Arrays.equals(header, PDF_SIGNATURE)) {
-				throw DocumentException.unsupportedFileType("유효한 PDF 파일만 업로드할 수 있습니다.");
+				throw new ApplicationException(ErrorCode.UNSUPPORTED_FILE_TYPE);
 			}
 
 			String contentSha256 = HexFormat.of().formatHex(sha256.digest());
 			return new StagedDocument(fileName, PDF_MEDIA_TYPE, totalBytes, contentSha256, stagingPath);
-		} catch (DocumentException exception) {
+		} catch (ApplicationException exception) {
 			deleteQuietly(stagingPath);
 			throw exception;
 		} catch (IOException exception) {
 			deleteQuietly(stagingPath);
-			throw DocumentException.storageUnavailable();
+			throw storageUnavailable();
 		}
 	}
 
@@ -128,7 +130,7 @@ public class DocumentStorage {
 		String storageKey = DOCUMENTS_DIRECTORY + "/" + trackedNoticeId + "/" + UUID.randomUUID() + ".pdf";
 		Path target = storageRoot.resolve(storageKey).normalize();
 		if (!target.startsWith(storageRoot)) {
-			throw DocumentException.storageUnavailable();
+			throw storageUnavailable();
 		}
 		try {
 			Files.createDirectories(target.getParent());
@@ -139,29 +141,29 @@ public class DocumentStorage {
 			}
 			return new CommittedFile(storageKey, target);
 		} catch (IOException exception) {
-			throw DocumentException.storageUnavailable();
+			throw storageUnavailable();
 		}
 	}
 
 	public DownloadedDocument loadResource(String storageKey, String fileName) {
 		if (storageKey == null || storageKey.isBlank()) {
-			throw DocumentException.notFound();
+			throw documentNotFound();
 		}
 		try {
 			Path root = storageRoot.toRealPath();
 			Path relative = Path.of(storageKey);
 			Path resolved = root.resolve(relative).normalize();
 			if (relative.isAbsolute() || !resolved.startsWith(root)) {
-				throw DocumentException.notFound();
+				throw documentNotFound();
 			}
 			Path file = resolved.toRealPath();
 			if (!file.startsWith(root) || !Files.isRegularFile(file)) {
-				throw DocumentException.notFound();
+				throw documentNotFound();
 			}
 			long sizeBytes = Files.size(file);
 			return new DownloadedDocument(fileName, sizeBytes, new FileSystemResource(file));
 		} catch (IOException | InvalidPathException exception) {
-			throw DocumentException.notFound();
+			throw documentNotFound();
 		}
 	}
 
@@ -179,14 +181,14 @@ public class DocumentStorage {
 	private Path noticeDirectory(Long trackedNoticeId) {
 		Path directory = storageRoot.resolve(DOCUMENTS_DIRECTORY).resolve(trackedNoticeId.toString()).normalize();
 		if (!directory.startsWith(storageRoot)) {
-			throw DocumentException.storageUnavailable();
+			throw storageUnavailable();
 		}
 		return directory;
 	}
 
 	private static String sanitizePdfFileName(String rawName) {
 		if (rawName == null) {
-			throw DocumentException.invalidRequest("파일 이름이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "파일 이름이 올바르지 않습니다.");
 		}
 		String normalized = Normalizer.normalize(rawName, Normalizer.Form.NFC).replace('\\', '/');
 		String baseName = normalized.substring(normalized.lastIndexOf('/') + 1)
@@ -194,11 +196,11 @@ public class DocumentStorage {
 				.strip();
 		if (baseName.isEmpty() || ".".equals(baseName) || "..".equals(baseName)
 				|| baseName.codePointCount(0, baseName.length()) > MAX_FILE_NAME_CODE_POINTS) {
-			throw DocumentException.invalidRequest("파일 이름이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "파일 이름이 올바르지 않습니다.");
 		}
 		String lower = baseName.toLowerCase(Locale.ROOT);
 		if (!lower.endsWith(".pdf") || baseName.length() <= 4) {
-			throw DocumentException.unsupportedFileType("PDF(.pdf) 파일만 업로드할 수 있습니다.");
+			throw new ApplicationException(ErrorCode.UNSUPPORTED_FILE_TYPE, "PDF(.pdf) 파일만 업로드할 수 있습니다.");
 		}
 		return baseName;
 	}
@@ -220,4 +222,12 @@ public class DocumentStorage {
 	) {}
 
 	public record CommittedFile(String storageKey, Path filePath) {}
+
+	private static ApplicationException documentNotFound() {
+		return new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND, "요청한 서류 또는 추적 공고를 찾을 수 없습니다.");
+	}
+
+	private static ApplicationException storageUnavailable() {
+		return new ApplicationException(ErrorCode.SERVICE_UNAVAILABLE, "서류 파일을 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+	}
 }

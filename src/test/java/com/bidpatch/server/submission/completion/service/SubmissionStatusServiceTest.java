@@ -16,6 +16,7 @@ import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.domain.NoticeEvidence;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.submission.completion.domain.SubmissionMark;
 import com.bidpatch.server.submission.completion.domain.SubmissionMarkId;
 import com.bidpatch.server.submission.completion.dto.SubmissionMarkSource;
@@ -241,9 +242,9 @@ class SubmissionStatusServiceTest {
 		when(noticeVersionRepository.findByIdAndNotice_Id(201L, 10L))
 				.thenReturn(Optional.of(noRevision));
 		assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, "PRICE_BID", "201", true))
-				.isInstanceOf(SubmissionStatusException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(error -> {
-					SubmissionStatusException ex = (SubmissionStatusException) error;
+					ApplicationException ex = (ApplicationException) error;
 					assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
 					assertThat(ex.getCode()).isEqualTo("OFFICIAL_REVISION_REQUIRED");
 				});
@@ -253,9 +254,9 @@ class SubmissionStatusServiceTest {
 		when(checklistRepository.findByNoticeVersion_Id(200L))
 				.thenReturn(Optional.of(Checklist.queued(version1, EARLIER)));
 		assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, "PRICE_BID", "200", true))
-				.isInstanceOf(SubmissionStatusException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(error -> {
-					SubmissionStatusException ex = (SubmissionStatusException) error;
+					ApplicationException ex = (ApplicationException) error;
 					assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
 					assertThat(ex.getCode()).isEqualTo("CHECKLIST_NOT_READY");
 				});
@@ -264,9 +265,9 @@ class SubmissionStatusServiceTest {
 				.thenReturn(Optional.of(readyChecklist(version1, units)));
 		for (String missingUnit : List.of("PROPOSAL", "price_bid", "UNKNOWN_UNIT")) {
 			assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, missingUnit, "200", true))
-					.isInstanceOf(SubmissionStatusException.class)
+					.isInstanceOf(ApplicationException.class)
 					.satisfies(error -> {
-						SubmissionStatusException ex = (SubmissionStatusException) error;
+						ApplicationException ex = (ApplicationException) error;
 						assertThat(ex.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
 						assertThat(ex.getCode()).isEqualTo("RESOURCE_NOT_FOUND");
 					});
@@ -276,30 +277,30 @@ class SubmissionStatusServiceTest {
 	@Test
 	void rejectsInvalidInputsBeforeDatabaseLookup() {
 		assertThatThrownBy(() -> service.getSubmissionStatuses(1L, 0L, null))
-				.isInstanceOf(SubmissionStatusException.class)
-				.extracting(error -> ((SubmissionStatusException) error).getCode())
+				.isInstanceOf(ApplicationException.class)
+				.extracting(error -> ((ApplicationException) error).getCode())
 				.isEqualTo("INVALID_REQUEST");
 
 		assertThatThrownBy(() -> service.getSubmissionStatuses(1L, 100L, -1L))
-				.isInstanceOf(SubmissionStatusException.class)
-				.extracting(error -> ((SubmissionStatusException) error).getCode())
+				.isInstanceOf(ApplicationException.class)
+				.extracting(error -> ((ApplicationException) error).getCode())
 				.isEqualTo("INVALID_REQUEST");
 
 		for (String badVersionId : List.of("", "0", "01", "-5", "abc", "9999999999999999999")) {
 			assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, "PRICE_BID", badVersionId, true))
-					.isInstanceOf(SubmissionStatusException.class)
-					.extracting(error -> ((SubmissionStatusException) error).getCode())
+					.isInstanceOf(ApplicationException.class)
+					.extracting(error -> ((ApplicationException) error).getCode())
 					.isEqualTo("INVALID_REQUEST");
 		}
 
 		assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, " ", "200", true))
-				.isInstanceOf(SubmissionStatusException.class)
-				.extracting(error -> ((SubmissionStatusException) error).getCode())
+				.isInstanceOf(ApplicationException.class)
+				.extracting(error -> ((ApplicationException) error).getCode())
 				.isEqualTo("INVALID_REQUEST");
 
 		assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, "PRICE_BID", "200", null))
-				.isInstanceOf(SubmissionStatusException.class)
-				.extracting(error -> ((SubmissionStatusException) error).getCode())
+				.isInstanceOf(ApplicationException.class)
+				.extracting(error -> ((ApplicationException) error).getCode())
 				.isEqualTo("INVALID_REQUEST");
 
 		verify(trackedNoticeRepository, never()).findOwnedActiveById(any(), any());

@@ -24,6 +24,7 @@ import com.bidpatch.server.notice.version.domain.NoticeEvidence;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.shared.domain.FailureDetails;
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.repository.DocumentRepository;
 import com.bidpatch.server.submission.review.domain.Review;
@@ -194,9 +195,9 @@ class ReviewAnalysisServiceTest {
 	void rejectsWhenChecklistNotReadyOrEmptyOrNoDocuments() {
 		when(checklistItemRepository.existsByChecklist_Id(300L)).thenReturn(false);
 		assertThatThrownBy(() -> service.enqueueReviewForLatest(1L, 100L))
-				.isInstanceOf(ReviewException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(ex -> {
-					ReviewException re = (ReviewException) ex;
+					ApplicationException re = (ApplicationException) ex;
 					assertThat(re.getStatus()).isEqualTo(HttpStatus.CONFLICT);
 					assertThat(re.getCode()).isEqualTo("CHECKLIST_NOT_READY");
 				});
@@ -204,9 +205,9 @@ class ReviewAnalysisServiceTest {
 		when(checklistItemRepository.existsByChecklist_Id(300L)).thenReturn(true);
 		when(documentRepository.findCurrentDocumentsOrderByIdAsc(100L)).thenReturn(List.of());
 		assertThatThrownBy(() -> service.enqueueReviewForLatest(1L, 100L))
-				.isInstanceOf(ReviewException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(ex -> {
-					ReviewException re = (ReviewException) ex;
+					ApplicationException re = (ApplicationException) ex;
 					assertThat(re.getStatus()).isEqualTo(HttpStatus.CONFLICT);
 					assertThat(re.getCode()).isEqualTo("NO_UPLOADED_DOCUMENTS");
 				});

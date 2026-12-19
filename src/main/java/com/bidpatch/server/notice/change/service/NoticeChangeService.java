@@ -6,6 +6,8 @@ import com.bidpatch.server.notice.change.dto.NoticeChangeResponse;
 import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.tracking.repository.OwnedTrackedNotice;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.util.List;
@@ -36,26 +38,26 @@ public class NoticeChangeService {
 			Long cursor
 	) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw NoticeChangeException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		if (toVersionId != null && toVersionId <= 0) {
-			throw NoticeChangeException.invalidRequest("toVersionId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "toVersionId 값이 올바르지 않습니다.");
 		}
 		int pageSize = limit == null ? DEFAULT_PAGE_SIZE : limit;
 		if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-			throw NoticeChangeException.invalidRequest("limit은 1 이상 100 이하이어야 합니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "limit은 1 이상 100 이하이어야 합니다.");
 		}
 		if (cursor != null && cursor <= 0) {
-			throw NoticeChangeException.invalidRequest("cursor 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "cursor 값이 올바르지 않습니다.");
 		}
 
 		OwnedTrackedNotice owned = trackedNoticeRepository.findOwnedActiveById(userId, trackedNoticeId)
-				.orElseThrow(NoticeChangeException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		Notice notice = owned.notice();
 
 		if (toVersionId != null) {
 			noticeVersionRepository.findByIdAndNotice_Id(toVersionId, notice.getId())
-					.orElseThrow(NoticeChangeException::notFound);
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 			Optional<NoticeChange> change = noticeChangeRepository
 					.findByNoticeIdAndToVersionId(notice.getId(), toVersionId);
 			if (change.isEmpty() || (cursor != null && change.get().getId() >= cursor)) {

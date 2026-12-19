@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.shared.exception.GlobalExceptionHandler;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
@@ -19,11 +21,9 @@ import com.bidpatch.server.tracking.imports.dto.NoticeImportCandidateRequest;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportFailureResponse;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportItemResponse;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportResultResponse;
-import com.bidpatch.server.tracking.imports.service.NoticeImportException;
 import com.bidpatch.server.tracking.imports.service.NoticeImportService;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AuthenticatedUser;
-import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
 import com.bidpatch.server.user.web.UserArgumentResolver;
 import java.util.Arrays;
@@ -168,7 +168,8 @@ class NoticeImportControllerTest {
 		when(noticeImportService.createNoticeImport(17L, "demo-import-key",
 				List.of(new NoticeImportCandidateRequest("R26BK01503660", "001"))))
 				.thenReturn(CreateNoticeImportResponse.from(42L, NoticeImport.Status.QUEUED));
-		when(noticeImportService.getNoticeImportResult(23L, 42L)).thenThrow(NoticeImportException.notFound());
+		when(noticeImportService.getNoticeImportResult(23L, 42L)).thenThrow(new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND,
+				"가져오기 결과를 찾을 수 없습니다."));
 		when(noticeImportService.getNoticeImportResult(17L, 42L)).thenReturn(
 				new NoticeImportResultResponse("42", NoticeImport.Status.PARTIAL_FAILED.name(),
 						List.of(
@@ -184,7 +185,7 @@ class NoticeImportControllerTest {
 		UserService userService = mock(UserService.class);
 		when(userService.getUserSummary(17L)).thenReturn(new UserSummary("17", "테스터", "tester@example.com", null, true));
 		when(userService.getUserSummary(23L)).thenReturn(new UserSummary("23", "다른사용자", "other@example.com", null, true));
-		when(userService.getUserSummary(99L)).thenThrow(UserException.authRequired());
+		when(userService.getUserSummary(99L)).thenThrow(new ApplicationException(ErrorCode.AUTH_REQUIRED));
 		return MockMvcBuilders.standaloneSetup(new NoticeImportController(noticeImportService))
 				.setCustomArgumentResolvers(new UserArgumentResolver(userService))
 				.setControllerAdvice(new GlobalExceptionHandler())

@@ -1,9 +1,10 @@
 package com.bidpatch.server.user.web;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
-import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
 import java.security.Principal;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +35,7 @@ public class UserArgumentResolver implements HandlerMethodArgumentResolver {
 		Principal principal = request.getUserPrincipal();
 		if (!(principal instanceof Authentication authentication) || !authentication.isAuthenticated()
 				|| !(authentication.getPrincipal() instanceof AuthenticatedUser authenticatedUser)) {
-			throw UserException.authRequired();
+			throw new ApplicationException(ErrorCode.AUTH_REQUIRED);
 		}
 		if (parameter.getParameterType() == AuthenticatedUser.class) {
 			return authenticatedUser;

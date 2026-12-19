@@ -1,11 +1,11 @@
 package com.bidpatch.server.user.security;
 
-import com.bidpatch.server.user.service.UserException;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -56,8 +56,7 @@ public class JwtTokens {
 
 	public void requireConfigured() {
 		if (encoder == null) {
-			throw new UserException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
-					"인증 서비스를 사용할 수 없습니다.");
+			throw new ApplicationException(ErrorCode.SERVICE_UNAVAILABLE, "인증 서비스를 사용할 수 없습니다.");
 		}
 	}
 

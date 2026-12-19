@@ -1,7 +1,8 @@
 package com.bidpatch.server.user.web;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.security.JwtTokens;
-import com.bidpatch.server.user.service.UserException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,13 +50,13 @@ public class AuthCookieSupport {
 		if (WEB_CLIENT_VALUE.equals(header.strip())) {
 			return true;
 		}
-		throw UserException.invalidRequest();
+		throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 	}
 
 	public void requireAllowedWebOrigin(HttpServletRequest request) {
 		String origin = request.getHeader(HttpHeaders.ORIGIN);
 		if (origin == null || origin.isBlank() || !allowedOrigins.contains(origin.strip())) {
-			throw UserException.forbidden("허용되지 않은 웹 요청 출처입니다.");
+			throw new ApplicationException(ErrorCode.FORBIDDEN, "허용되지 않은 웹 요청 출처입니다.");
 		}
 	}
 

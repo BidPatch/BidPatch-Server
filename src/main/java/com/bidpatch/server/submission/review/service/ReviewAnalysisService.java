@@ -13,6 +13,8 @@ import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.version.domain.NoticeEvidence;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.repository.DocumentRepository;
 import com.bidpatch.server.submission.review.domain.DocumentEvidence;
@@ -115,20 +117,20 @@ public class ReviewAnalysisService {
 	@Transactional
 	public StartReviewOutcome enqueueReviewForLatest(Long userId, Long trackedNoticeId) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw ReviewException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		TrackedNotice tracked = trackedNoticeRepository
 				.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(trackedNoticeId, userId)
-				.orElseThrow(ReviewException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 
 		NoticeVersion latest = noticeVersionRepository
 				.findFirstByNotice_IdOrderByVersionNumberDesc(tracked.getNoticeId())
-				.orElseThrow(ReviewException::checklistNotReady);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.CHECKLIST_NOT_READY));
 		Checklist checklist = checklistRepository.findByNoticeVersion_Id(latest.getId())
 				.filter(candidate -> candidate.getStatus() == Checklist.Status.READY)
-				.orElseThrow(ReviewException::checklistNotReady);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.CHECKLIST_NOT_READY));
 		if (!checklistItemRepository.existsByChecklist_Id(checklist.getId())) {
-			throw ReviewException.checklistNotReady("검토할 체크리스트 항목이 없습니다.");
+			throw new ApplicationException(ErrorCode.CHECKLIST_NOT_READY, "검토할 체크리스트 항목이 없습니다.");
 		}
 		return enqueueForChecklist(
 				trackedNoticeId, checklist, latest.getId(), clock.instant(), true, Review.TriggerSource.MANUAL);
@@ -307,7 +309,7 @@ public class ReviewAnalysisService {
 		List<Document> currentDocuments = documentRepository.findCurrentDocumentsOrderByIdAsc(trackedNoticeId);
 		if (currentDocuments.isEmpty()) {
 			if (requireDocuments) {
-				throw ReviewException.noUploadedDocuments();
+				throw new ApplicationException(ErrorCode.NO_UPLOADED_DOCUMENTS);
 			}
 			return null;
 		}
@@ -324,7 +326,7 @@ public class ReviewAnalysisService {
 				return new StartReviewOutcome(StartReviewResponse.from(existing, noticeVersionId), false);
 			}
 			Review locked = reviewRepository.findByIdForUpdate(existing.getId())
-					.orElseThrow(ReviewException::notFound);
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 			if (locked.getStatus() == Review.Status.READY) {
 				return new StartReviewOutcome(StartReviewResponse.from(locked, noticeVersionId), true);
 			}

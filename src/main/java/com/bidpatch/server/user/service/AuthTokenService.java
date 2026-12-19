@@ -1,5 +1,7 @@
 package com.bidpatch.server.user.service;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.dto.LoginResponse;
 import com.bidpatch.server.user.dto.RefreshTokenResponse;
 import com.bidpatch.server.user.repository.RedisTokenRepository;
@@ -31,27 +33,27 @@ public class AuthTokenService {
 		IssuedToken refreshToken = jwtTokens.issueRefresh(userId, version);
 		if (!redisTokenRepository.saveRefreshToken(userId, version, hash(refreshToken.value()),
 				JwtTokens.REFRESH_TTL.plus(JwtTokens.ACCESS_TTL))) {
-			throw UserException.authRequired();
+			throw new ApplicationException(ErrorCode.AUTH_REQUIRED);
 		}
 		return new LoginResponse(accessToken.value(), refreshToken.value(), accessToken.expiresAt());
 	}
 
 	public RefreshTokenResponse refreshAccessToken(String refreshToken) {
 		if (refreshToken == null || refreshToken.isBlank()) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
 		jwtTokens.requireConfigured();
 		Jwt jwt;
 		try {
 			jwt = jwtTokens.decodeRefresh(refreshToken);
 		} catch (JwtException ex) {
-			throw UserException.authRequired();
+			throw new ApplicationException(ErrorCode.AUTH_REQUIRED);
 		}
 		Long userId = Long.valueOf(jwt.getSubject());
 		String version = jwt.getClaimAsString("ver");
 		if (!redisTokenRepository.hasRefreshToken(userId, version, hash(refreshToken))
 				|| !userRepository.existsById(userId)) {
-			throw UserException.authRequired();
+			throw new ApplicationException(ErrorCode.AUTH_REQUIRED);
 		}
 		IssuedToken accessToken = jwtTokens.issueAccess(userId, version);
 		return new RefreshTokenResponse(accessToken.value(), accessToken.expiresAt());
