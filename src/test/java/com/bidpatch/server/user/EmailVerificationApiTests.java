@@ -1,8 +1,8 @@
 package com.bidpatch.server.user;
 
-import com.bidpatch.server.mail.EmailDeliveryException;
 import com.bidpatch.server.mail.EmailMessage;
 import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

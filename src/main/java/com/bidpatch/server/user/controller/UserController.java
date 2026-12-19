@@ -1,5 +1,7 @@
 package com.bidpatch.server.user.controller;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.dto.EmailVerificationConfirmRequest;
 import com.bidpatch.server.user.dto.EmailVerificationRequest;
 import com.bidpatch.server.user.dto.EmailVerificationResponse;
@@ -16,7 +18,6 @@ import com.bidpatch.server.user.dto.UserSummary;
 import com.bidpatch.server.user.security.AuthenticatedUser;
 import com.bidpatch.server.user.security.User;
 import com.bidpatch.server.user.service.EmailVerificationService;
-import com.bidpatch.server.user.service.UserException;
 import com.bidpatch.server.user.service.UserService;
 import com.bidpatch.server.user.web.AuthCookieSupport;
 import jakarta.servlet.http.HttpServletRequest;
@@ -88,17 +89,17 @@ class UserController {
 			authCookieSupport.requireAllowedWebOrigin(servletRequest);
 			Optional<String> cookieToken = authCookieSupport.extractRefreshCookie(servletRequest);
 			if (cookieToken.isEmpty()) {
-				throw UserException.authRequired();
+				throw new ApplicationException(ErrorCode.AUTH_REQUIRED);
 			}
 			String refreshToken = cookieToken.get();
 			if (refreshToken.isBlank()) {
 				servletResponse.addHeader(HttpHeaders.SET_COOKIE, authCookieSupport.clearRefreshCookie());
-				throw UserException.authRequired();
+				throw new ApplicationException(ErrorCode.AUTH_REQUIRED);
 			}
 			try {
 				return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 						.body(userService.refresh(new RefreshTokenRequest(refreshToken)));
-			} catch (UserException ex) {
+			} catch (ApplicationException ex) {
 				if (ex.getStatus() == HttpStatus.UNAUTHORIZED) {
 					servletResponse.addHeader(HttpHeaders.SET_COOKIE, authCookieSupport.clearRefreshCookie());
 				}
@@ -106,7 +107,7 @@ class UserController {
 			}
 		}
 		if (request == null) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(userService.refresh(request));
 	}

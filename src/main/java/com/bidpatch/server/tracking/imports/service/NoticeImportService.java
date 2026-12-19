@@ -1,6 +1,8 @@
 package com.bidpatch.server.tracking.imports.service;
 
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
 import com.bidpatch.server.tracking.imports.dto.CreateNoticeImportRequest;
@@ -48,26 +50,26 @@ public class NoticeImportService {
 			List<NoticeImportCandidateRequest> candidates
 	) {
 		if (idempotencyKey == null || !IDEMPOTENCY_KEY_REGEX.matcher(idempotencyKey).matches()) {
-			throw NoticeImportException.invalidRequest();
+			throw invalidImportRequest();
 		}
 		List<NoticeImportCandidateRequest> normalized = normalizeCandidates(candidates);
 		String fingerprint = requestFingerprint(normalized);
 
 		// Holding the account row serializes creation for a given user before the unique index is reached.
 		if (userRepository.findByIdForUpdate(userId).isEmpty()) {
-			throw NoticeImportException.userNotFound();
+			throw new ApplicationException(ErrorCode.AUTH_REQUIRED, "BidPatch에 다시 로그인해 주세요.");
 		}
 		Optional<NoticeImport> existing = noticeImportRepository.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
 		if (existing.isPresent()) {
 			NoticeImport job = existing.get();
 			if (!fingerprint.equals(job.getRequestFingerprint())) {
-				throw NoticeImportException.idempotencyConflict();
+				throw new ApplicationException(ErrorCode.IDEMPOTENCY_KEY_CONFLICT, "같은 요청 키에 다른 공고 목록을 보낼 수 없습니다.");
 			}
 			return CreateNoticeImportResponse.from(job.getId(), job.getStatus());
 		}
 
 		if (!g2bNoticeClient.isConfigured()) {
-			throw NoticeImportException.g2bNotConfigured();
+			throw new ApplicationException(ErrorCode.G2B_NOT_CONFIGURED);
 		}
 		Instant now = Instant.now();
 		NoticeImport job = noticeImportRepository.save(new NoticeImport(
@@ -85,7 +87,7 @@ public class NoticeImportService {
 	@Transactional(readOnly = true)
 	public NoticeImportResultResponse getNoticeImportResult(Long userId, Long importId) {
 		NoticeImport job = noticeImportRepository.findByIdAndUserId(importId, userId)
-				.orElseThrow(NoticeImportException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND, "가져오기 결과를 찾을 수 없습니다."));
 		List<NoticeImportItemResponse> items = job.getStatus() == NoticeImport.Status.QUEUED
 				|| job.getStatus() == NoticeImport.Status.RUNNING ? null
 				: noticeImportItemRepository.findByNoticeImport_IdOrderByPositionAsc(importId).stream()
@@ -98,17 +100,17 @@ public class NoticeImportService {
 	) {
 		if (candidates == null || candidates.isEmpty()
 				|| candidates.size() > CreateNoticeImportRequest.MAX_CANDIDATES) {
-			throw NoticeImportException.invalidRequest();
+			throw invalidImportRequest();
 		}
 		List<NoticeImportCandidateRequest> normalized = new ArrayList<>(candidates.size());
 		for (NoticeImportCandidateRequest candidate : candidates) {
 			if (candidate == null || candidate.noticeNumber() == null
 					|| !NOTICE_NUMBER_REGEX.matcher(candidate.noticeNumber()).matches()) {
-				throw NoticeImportException.invalidRequest();
+				throw invalidImportRequest();
 			}
 			String revision = candidate.officialRevision();
 			if (revision != null && !OFFICIAL_REVISION_REGEX.matcher(revision).matches()) {
-				throw NoticeImportException.invalidRequest();
+				throw invalidImportRequest();
 			}
 			normalized.add(candidate.normalized());
 		}
@@ -125,5 +127,9 @@ public class NoticeImportService {
 		} catch (NoSuchAlgorithmException exception) {
 			throw new IllegalStateException("SHA-256 is unavailable", exception);
 		}
+	}
+
+	private static ApplicationException invalidImportRequest() {
+		return new ApplicationException(ErrorCode.INVALID_REQUEST, "공고번호, 차수와 가져오기 요청 키를 확인해 주세요.");
 	}
 }

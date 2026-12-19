@@ -5,6 +5,7 @@ import com.bidpatch.server.analysis.dto.AnalysisDocumentEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisNoticeEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisReviewItem;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.domain.ChecklistItem;
@@ -13,6 +14,8 @@ import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.version.domain.NoticeEvidence;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.repository.DocumentRepository;
 import com.bidpatch.server.submission.review.domain.DocumentEvidence;
@@ -115,20 +118,20 @@ public class ReviewAnalysisService {
 	@Transactional
 	public StartReviewOutcome enqueueReviewForLatest(Long userId, Long trackedNoticeId) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw ReviewException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		TrackedNotice tracked = trackedNoticeRepository
 				.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(trackedNoticeId, userId)
-				.orElseThrow(ReviewException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 
 		NoticeVersion latest = noticeVersionRepository
 				.findFirstByNotice_IdOrderByVersionNumberDesc(tracked.getNoticeId())
-				.orElseThrow(ReviewException::checklistNotReady);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.CHECKLIST_NOT_READY));
 		Checklist checklist = checklistRepository.findByNoticeVersion_Id(latest.getId())
 				.filter(candidate -> candidate.getStatus() == Checklist.Status.READY)
-				.orElseThrow(ReviewException::checklistNotReady);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.CHECKLIST_NOT_READY));
 		if (!checklistItemRepository.existsByChecklist_Id(checklist.getId())) {
-			throw ReviewException.checklistNotReady("검토할 체크리스트 항목이 없습니다.");
+			throw new ApplicationException(ErrorCode.CHECKLIST_NOT_READY, "검토할 체크리스트 항목이 없습니다.");
 		}
 		return enqueueForChecklist(
 				trackedNoticeId, checklist, latest.getId(), clock.instant(), true, Review.TriggerSource.MANUAL);
@@ -205,21 +208,21 @@ public class ReviewAnalysisService {
 			return;
 		}
 		if (result == null) {
-			throw new ReviewAnalysisValidationException("서류 검토 분석 결과가 비어 있습니다.");
+			throw new AnalysisResultValidationException("서류 검토 분석 결과가 비어 있습니다.");
 		}
 		Long expectedReviewId = review.getId();
 		Long actualReviewId = parsePositiveId(result.reviewId(), "reviewId");
 		if (!expectedReviewId.equals(actualReviewId)) {
-			throw new ReviewAnalysisValidationException("서류 검토 분석 결과의 검토 ID가 일치하지 않습니다.");
+			throw new AnalysisResultValidationException("서류 검토 분석 결과의 검토 ID가 일치하지 않습니다.");
 		}
 		if (result.items() == null) {
-			throw new ReviewAnalysisValidationException("서류 검토 항목 목록이 누락되었습니다.");
+			throw new AnalysisResultValidationException("서류 검토 항목 목록이 누락되었습니다.");
 		}
 
 		Checklist checklist = checklistRepository.findById(review.getChecklistId())
-				.orElseThrow(() -> new ReviewAnalysisValidationException("기준 체크리스트를 찾을 수 없습니다."));
+				.orElseThrow(() -> new AnalysisResultValidationException("기준 체크리스트를 찾을 수 없습니다."));
 		if (checklist.getStatus() != Checklist.Status.READY) {
-			throw new ReviewAnalysisValidationException("기준 체크리스트가 READY 상태가 아닙니다.");
+			throw new AnalysisResultValidationException("기준 체크리스트가 READY 상태가 아닙니다.");
 		}
 
 		List<ChecklistItem> checklistItems = checklistItemRepository
@@ -232,21 +235,21 @@ public class ReviewAnalysisService {
 		Set<Long> pinnedDocumentIds = new HashSet<>(
 				reviewDocumentRepository.findDocumentIdsByReviewIdOrderByDocumentIdAsc(expectedReviewId));
 		if (pinnedDocumentIds.isEmpty()) {
-			throw new ReviewAnalysisValidationException("검토에 고정된 업로드 문서가 없습니다.");
+			throw new AnalysisResultValidationException("검토에 고정된 업로드 문서가 없습니다.");
 		}
 
 		Map<Long, ReviewItem> builtByChecklistItemId = new HashMap<>(checklistItems.size());
 		for (AnalysisReviewItem raw : result.items()) {
 			if (raw == null) {
-				throw new ReviewAnalysisValidationException("서류 검토 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("서류 검토 항목이 비어 있습니다.");
 			}
 			Long checklistItemId = parsePositiveId(raw.checklistItemId(), "items.checklistItemId");
 			ChecklistItem expectedItem = expectedById.get(checklistItemId);
 			if (expectedItem == null) {
-				throw new ReviewAnalysisValidationException("기준 체크리스트에 존재하지 않는 항목 ID입니다: " + checklistItemId);
+				throw new AnalysisResultValidationException("기준 체크리스트에 존재하지 않는 항목 ID입니다: " + checklistItemId);
 			}
 			if (builtByChecklistItemId.containsKey(checklistItemId)) {
-				throw new ReviewAnalysisValidationException("서류 검토 항목 ID가 중복되었습니다: " + checklistItemId);
+				throw new AnalysisResultValidationException("서류 검토 항목 ID가 중복되었습니다: " + checklistItemId);
 			}
 
 			ReviewItem.Status status = parseItemStatus(raw.status());
@@ -254,7 +257,7 @@ public class ReviewAnalysisService {
 			String nextAction = normalizeOptional(raw.nextAction());
 			if ((status == ReviewItem.Status.NEEDS_UPDATE || status == ReviewItem.Status.MISSING)
 					&& nextAction == null) {
-				throw new ReviewAnalysisValidationException("보완 또는 미확인 항목에는 다음 조치가 필요합니다.");
+				throw new AnalysisResultValidationException("보완 또는 미확인 항목에는 다음 조치가 필요합니다.");
 			}
 
 			List<NoticeEvidence> noticeEvidence = validateNoticeEvidence(raw.noticeEvidence(), expectedItem);
@@ -268,7 +271,7 @@ public class ReviewAnalysisService {
 		}
 
 		if (builtByChecklistItemId.size() != checklistItems.size()) {
-			throw new ReviewAnalysisValidationException("기준 체크리스트의 모든 항목에 대한 검토 결과가 포함되어야 합니다.");
+			throw new AnalysisResultValidationException("기준 체크리스트의 모든 항목에 대한 검토 결과가 포함되어야 합니다.");
 		}
 
 		List<ReviewItem> orderedItems = new ArrayList<>(checklistItems.size());
@@ -307,7 +310,7 @@ public class ReviewAnalysisService {
 		List<Document> currentDocuments = documentRepository.findCurrentDocumentsOrderByIdAsc(trackedNoticeId);
 		if (currentDocuments.isEmpty()) {
 			if (requireDocuments) {
-				throw ReviewException.noUploadedDocuments();
+				throw new ApplicationException(ErrorCode.NO_UPLOADED_DOCUMENTS);
 			}
 			return null;
 		}
@@ -324,7 +327,7 @@ public class ReviewAnalysisService {
 				return new StartReviewOutcome(StartReviewResponse.from(existing, noticeVersionId), false);
 			}
 			Review locked = reviewRepository.findByIdForUpdate(existing.getId())
-					.orElseThrow(ReviewException::notFound);
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 			if (locked.getStatus() == Review.Status.READY) {
 				return new StartReviewOutcome(StartReviewResponse.from(locked, noticeVersionId), true);
 			}
@@ -371,13 +374,13 @@ public class ReviewAnalysisService {
 			ChecklistItem expectedItem
 	) {
 		if (rawEvidence == null || rawEvidence.isEmpty()) {
-			throw new ReviewAnalysisValidationException("검토 항목의 공고 원문 근거가 누락되었습니다.");
+			throw new AnalysisResultValidationException("검토 항목의 공고 원문 근거가 누락되었습니다.");
 		}
 		Set<NoticeEvidence> allowedEvidence = Set.copyOf(expectedItem.getEvidence());
 		List<NoticeEvidence> validated = new ArrayList<>(rawEvidence.size());
 		for (AnalysisNoticeEvidence raw : rawEvidence) {
 			if (raw == null) {
-				throw new ReviewAnalysisValidationException("공고 원문 근거 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("공고 원문 근거 항목이 비어 있습니다.");
 			}
 			Long versionId = parsePositiveId(raw.noticeVersionId(), "noticeEvidence.noticeVersionId");
 			Long attachmentId = raw.attachmentId() == null
@@ -387,7 +390,7 @@ public class ReviewAnalysisService {
 			String excerpt = requireNonBlank(raw.excerpt(), "공고 근거 발췌문");
 			NoticeEvidence candidate = new NoticeEvidence(versionId, attachmentId, location, excerpt);
 			if (!allowedEvidence.contains(candidate)) {
-				throw new ReviewAnalysisValidationException("검토 항목의 공고 근거가 기준 체크리스트와 일치하지 않습니다.");
+				throw new AnalysisResultValidationException("검토 항목의 공고 근거가 기준 체크리스트와 일치하지 않습니다.");
 			}
 			validated.add(candidate);
 		}
@@ -400,20 +403,20 @@ public class ReviewAnalysisService {
 			Set<Long> pinnedDocumentIds
 	) {
 		if (rawEvidence == null) {
-			throw new ReviewAnalysisValidationException("업로드 문서 근거 목록이 누락되었습니다.");
+			throw new AnalysisResultValidationException("업로드 문서 근거 목록이 누락되었습니다.");
 		}
 		if ((status == ReviewItem.Status.SATISFIED || status == ReviewItem.Status.NEEDS_UPDATE)
 				&& rawEvidence.isEmpty()) {
-			throw new ReviewAnalysisValidationException("충족 또는 보완 필요 항목에는 업로드 문서 근거가 필요합니다.");
+			throw new AnalysisResultValidationException("충족 또는 보완 필요 항목에는 업로드 문서 근거가 필요합니다.");
 		}
 		List<DocumentEvidence> validated = new ArrayList<>(rawEvidence.size());
 		for (AnalysisDocumentEvidence raw : rawEvidence) {
 			if (raw == null) {
-				throw new ReviewAnalysisValidationException("업로드 문서 근거 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("업로드 문서 근거 항목이 비어 있습니다.");
 			}
 			Long documentId = parsePositiveId(raw.documentId(), "documentEvidence.documentId");
 			if (!pinnedDocumentIds.contains(documentId)) {
-				throw new ReviewAnalysisValidationException("이 검토에 고정되지 않은 문서 ID입니다: " + documentId);
+				throw new AnalysisResultValidationException("이 검토에 고정되지 않은 문서 ID입니다: " + documentId);
 			}
 			String location = requireNonBlank(raw.location(), "문서 근거 위치");
 			String excerpt = requireNonBlank(raw.excerpt(), "문서 근거 발췌문");
@@ -424,33 +427,33 @@ public class ReviewAnalysisService {
 
 	private static ReviewItem.Status parseItemStatus(String rawStatus) {
 		if (rawStatus == null || rawStatus.isBlank()) {
-			throw new ReviewAnalysisValidationException("검토 항목 상태가 비어 있습니다.");
+			throw new AnalysisResultValidationException("검토 항목 상태가 비어 있습니다.");
 		}
 		try {
 			return ReviewItem.Status.valueOf(rawStatus.strip());
 		} catch (IllegalArgumentException exception) {
-			throw new ReviewAnalysisValidationException("허용되지 않은 검토 항목 상태입니다: " + rawStatus);
+			throw new AnalysisResultValidationException("허용되지 않은 검토 항목 상태입니다: " + rawStatus);
 		}
 	}
 
 	private static Long parsePositiveId(String raw, String fieldName) {
 		if (raw == null || raw.isBlank()) {
-			throw new ReviewAnalysisValidationException(fieldName + " 값이 비어 있습니다.");
+			throw new AnalysisResultValidationException(fieldName + " 값이 비어 있습니다.");
 		}
 		try {
 			long parsed = Long.parseLong(raw.strip());
 			if (parsed <= 0) {
-				throw new ReviewAnalysisValidationException(fieldName + " 값은 양수여야 합니다.");
+				throw new AnalysisResultValidationException(fieldName + " 값은 양수여야 합니다.");
 			}
 			return parsed;
 		} catch (NumberFormatException exception) {
-			throw new ReviewAnalysisValidationException(fieldName + " 형식이 올바르지 않습니다.");
+			throw new AnalysisResultValidationException(fieldName + " 형식이 올바르지 않습니다.");
 		}
 	}
 
 	private static String requireNonBlank(String value, String label) {
 		if (value == null || value.isBlank()) {
-			throw new ReviewAnalysisValidationException(label + "이(가) 비어 있습니다.");
+			throw new AnalysisResultValidationException(label + "이(가) 비어 있습니다.");
 		}
 		return value.strip();
 	}

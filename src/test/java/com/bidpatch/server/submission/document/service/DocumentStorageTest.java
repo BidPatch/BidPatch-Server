@@ -3,6 +3,7 @@ package com.bidpatch.server.submission.document.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.submission.document.dto.DownloadedDocument;
 
 import java.io.ByteArrayInputStream;
@@ -136,9 +137,9 @@ class DocumentStorageTest {
 
 	private static void assertDocumentError(Runnable action, HttpStatus status, String code) {
 		assertThatThrownBy(action::run)
-				.isInstanceOf(DocumentException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(throwable -> {
-					DocumentException exception = (DocumentException) throwable;
+					ApplicationException exception = (ApplicationException) throwable;
 					assertThat(exception.getStatus()).isEqualTo(status);
 					assertThat(exception.getCode()).isEqualTo(code);
 				});

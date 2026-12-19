@@ -1,8 +1,9 @@
 package com.bidpatch.server.user.service;
 
-import com.bidpatch.server.mail.EmailDeliveryException;
 import com.bidpatch.server.mail.EmailMessage;
 import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.user.dto.EmailVerificationResponse;
 import com.bidpatch.server.user.dto.EmailVerificationTokenResponse;
 import com.bidpatch.server.user.repository.EmailVerificationRepository;
@@ -124,7 +125,7 @@ class EmailVerificationServiceTest {
 
 		assertThatThrownBy(() -> service.requestCode(EMAIL, ADDRESS)).satisfies(error -> {
 			assertCode(error, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED");
-			assertThat(((UserException) error).getRetryAfter()).isBetween(1L, 60L);
+			assertThat(((ApplicationException) error).getRetryAfter()).isBetween(1L, 60L);
 		});
 
 		expireCooldown();
@@ -148,7 +149,7 @@ class EmailVerificationServiceTest {
 			int expected = remaining;
 			assertThatThrownBy(() -> service.verifyCode(EMAIL, wrong)).satisfies(error -> {
 				assertCode(error, HttpStatus.BAD_REQUEST, "EMAIL_VERIFICATION_CODE_MISMATCH");
-				assertThat(((UserException) error).getRemainingAttempts()).isEqualTo(expected);
+				assertThat(((ApplicationException) error).getRemainingAttempts()).isEqualTo(expected);
 			});
 		}
 		assertThatThrownBy(() -> service.verifyCode(EMAIL, wrong))
@@ -198,7 +199,7 @@ class EmailVerificationServiceTest {
 
 		assertThatThrownBy(() -> service.requestCode(EMAIL, ADDRESS)).satisfies(error -> {
 			assertCode(error, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED");
-			assertThat(((UserException) error).getRetryAfter()).isGreaterThan(3600L);
+			assertThat(((ApplicationException) error).getRetryAfter()).isGreaterThan(3600L);
 		});
 		assertThat(sender.messages).hasSize(EmailVerificationService.DAILY_LIMIT);
 		assertThat(redisTemplate.hasKey("bidpatch:email-verification:cooldown:" + EmailVerificationService.sha256(EMAIL)))
@@ -214,7 +215,7 @@ class EmailVerificationServiceTest {
 
 		assertThatThrownBy(() -> limiter.check(ADDRESS)).satisfies(error -> {
 			assertCode(error, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED");
-			assertThat(((UserException) error).getRetryAfter()).isEqualTo(3601L);
+			assertThat(((ApplicationException) error).getRetryAfter()).isEqualTo(3601L);
 		});
 		limiter.check("198.51.100.7");
 	}
@@ -229,8 +230,8 @@ class EmailVerificationServiceTest {
 	}
 
 	private static void assertCode(Throwable error, HttpStatus status, String code) {
-		assertThat(error).isInstanceOf(UserException.class);
-		UserException exception = (UserException) error;
+		assertThat(error).isInstanceOf(ApplicationException.class);
+		ApplicationException exception = (ApplicationException) error;
 		assertThat(exception.getStatus()).isEqualTo(status);
 		assertThat(exception.getCode()).isEqualTo(code);
 	}

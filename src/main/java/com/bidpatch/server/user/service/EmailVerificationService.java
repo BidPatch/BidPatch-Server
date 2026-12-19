@@ -1,17 +1,18 @@
 package com.bidpatch.server.user.service;
 
-import com.bidpatch.server.mail.EmailDeliveryException;
 import com.bidpatch.server.mail.EmailSender;
 import com.bidpatch.server.mail.EmailTemplates;
+import com.bidpatch.server.mail.exception.EmailDeliveryException;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.dto.EmailVerificationResponse;
 import com.bidpatch.server.user.dto.EmailVerificationTokenResponse;
-import com.bidpatch.server.user.repository.EmailVerificationRepository;
 import com.bidpatch.server.user.repository.EmailVerificationRepository.VerifyResult;
+import com.bidpatch.server.user.repository.EmailVerificationRepository;
 import com.bidpatch.server.user.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -72,7 +73,7 @@ public class EmailVerificationService {
 		rateLimiter.check(address);
 		String normalized = emailAddresses.normalize(email);
 		if (userRepository.existsByEmail(normalized)) {
-			throw UserException.duplicateEmail();
+			throw new ApplicationException(ErrorCode.EMAIL_ALREADY_EXISTS);
 		}
 		String emailHash = sha256(normalized);
 		if (!verificationRepository.acquireCooldown(emailHash, RESEND_COOLDOWN)) {
@@ -94,8 +95,7 @@ public class EmailVerificationService {
 			verificationRepository.deleteCode(emailHash);
 			verificationRepository.releaseCooldown(emailHash);
 			verificationRepository.decrementDailyCount(emailHash);
-			throw new UserException(HttpStatus.SERVICE_UNAVAILABLE, "MAIL_DELIVERY_FAILED",
-					"인증 메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
+			throw new ApplicationException(ErrorCode.MAIL_DELIVERY_FAILED);
 		}
 		return new EmailVerificationResponse(normalized, now.plus(CODE_TTL), now.plus(RESEND_COOLDOWN));
 	}
@@ -103,16 +103,15 @@ public class EmailVerificationService {
 	public EmailVerificationTokenResponse verifyCode(String email, String code) {
 		String normalized = emailAddresses.normalize(email);
 		if (code == null || !CODE_PATTERN.matcher(code).matches()) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
 		String emailHash = sha256(normalized);
 		VerifyResult result = verificationRepository.verify(emailHash, codeHash(emailHash, code), MAX_ATTEMPTS);
 		switch (result.outcome()) {
-			case EXPIRED -> throw new UserException(HttpStatus.GONE, "EMAIL_VERIFICATION_EXPIRED",
-					"인증코드가 만료되었습니다. 인증코드를 다시 받아 주세요.");
-			case EXHAUSTED -> throw new UserException(HttpStatus.TOO_MANY_REQUESTS,
-					"EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED", "인증코드 입력 횟수를 초과했습니다. 인증코드를 다시 받아 주세요.");
-			case MISMATCH -> throw UserException.verificationCodeMismatch(result.remainingAttempts());
+			case EXPIRED -> throw new ApplicationException(ErrorCode.EMAIL_VERIFICATION_EXPIRED);
+			case EXHAUSTED -> throw new ApplicationException(ErrorCode.EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED);
+			case MISMATCH -> throw ApplicationException.withRemainingAttempts(
+					ErrorCode.EMAIL_VERIFICATION_CODE_MISMATCH, result.remainingAttempts());
 			case VERIFIED -> {
 			}
 		}
@@ -141,14 +140,12 @@ public class EmailVerificationService {
 		verificationRepository.deleteVerifiedToken(sha256(verificationToken));
 	}
 
-	private static UserException verificationRequired() {
-		return new UserException(HttpStatus.BAD_REQUEST, "EMAIL_VERIFICATION_REQUIRED",
-				"이메일 인증을 완료해 주세요.");
+	private static ApplicationException verificationRequired() {
+		return new ApplicationException(ErrorCode.EMAIL_VERIFICATION_REQUIRED);
 	}
 
-	private static UserException rateLimited(long retryAfterSeconds) {
-		return new UserException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED", "잠시 후 다시 시도해 주세요.",
-				retryAfterSeconds);
+	private static ApplicationException rateLimited(long retryAfterSeconds) {
+		return ApplicationException.withRetryAfter(ErrorCode.RATE_LIMIT_EXCEEDED, retryAfterSeconds);
 	}
 
 	private static String codeHash(String emailHash, String code) {

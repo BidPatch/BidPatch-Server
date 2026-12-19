@@ -1,5 +1,7 @@
 package com.bidpatch.server.user.service;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -22,7 +24,7 @@ public class EmailAddresses {
 	public String normalize(String input) {
 		String normalized = input == null ? "" : input.strip().toLowerCase(Locale.ROOT);
 		if (normalized.length() > 254 || !validator.validate(new EmailInput(normalized)).isEmpty()) {
-			throw UserException.invalidRequest();
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST);
 		}
 		return normalized;
 	}

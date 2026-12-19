@@ -6,6 +6,8 @@ import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.submission.completion.domain.SubmissionMark;
 import com.bidpatch.server.submission.completion.domain.SubmissionMarkId;
 import com.bidpatch.server.submission.completion.dto.SubmissionStatusItemResponse;
@@ -74,20 +76,20 @@ public class SubmissionStatusService {
 			Long noticeVersionId
 	) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw SubmissionStatusException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		if (noticeVersionId != null && noticeVersionId <= 0) {
-			throw SubmissionStatusException.invalidRequest("noticeVersionId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "noticeVersionId 값이 올바르지 않습니다.");
 		}
 
 		OwnedTrackedNotice owned = trackedNoticeRepository.findOwnedActiveById(userId, trackedNoticeId)
-				.orElseThrow(SubmissionStatusException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		Notice notice = owned.notice();
 
 		NoticeVersion targetVersion;
 		if (noticeVersionId != null) {
 			targetVersion = noticeVersionRepository.findByIdAndNotice_Id(noticeVersionId, notice.getId())
-					.orElseThrow(SubmissionStatusException::notFound);
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		} else {
 			Optional<NoticeVersion> latest = noticeVersionRepository
 					.findFirstByNotice_IdOrderByVersionNumberDesc(notice.getId());
@@ -139,32 +141,33 @@ public class SubmissionStatusService {
 			Boolean markedSubmitted
 	) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw SubmissionStatusException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		if (unitCode == null || unitCode.isBlank()) {
-			throw SubmissionStatusException.invalidRequest("unitCode 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "unitCode 값이 올바르지 않습니다.");
 		}
 		if (markedSubmitted == null) {
-			throw SubmissionStatusException.invalidRequest("markedSubmitted 값이 필요합니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "markedSubmitted 값이 필요합니다.");
 		}
 		Long noticeVersionId = parsePositiveId(rawNoticeVersionId);
 
 		TrackedNotice trackedNotice = trackedNoticeRepository
 				.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(trackedNoticeId, userId)
-				.orElseThrow(SubmissionStatusException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 
 		NoticeVersion targetVersion = noticeVersionRepository
 				.findByIdAndNotice_Id(noticeVersionId, trackedNotice.getNoticeId())
-				.orElseThrow(SubmissionStatusException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 
 		String officialRevision = normalizeOfficialRevision(targetVersion.getOfficialRevision());
 		if (officialRevision == null) {
-			throw SubmissionStatusException.officialRevisionRequired();
+			throw new ApplicationException(ErrorCode.OFFICIAL_REVISION_REQUIRED);
 		}
 
 		Checklist checklist = checklistRepository.findByNoticeVersion_Id(targetVersion.getId())
 				.filter(found -> found.getStatus() == Checklist.Status.READY)
-				.orElseThrow(SubmissionStatusException::checklistNotReady);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.CHECKLIST_NOT_READY,
+						"체크리스트가 준비된 후에 제출 완료를 표시할 수 있습니다."));
 
 		List<SubmissionUnit> units = checklist.getSubmissionUnits() != null
 				? checklist.getSubmissionUnits()
@@ -177,7 +180,7 @@ public class SubmissionStatusService {
 			}
 		}
 		if (matchedUnit == null) {
-			throw SubmissionStatusException.notFound();
+			throw new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND);
 		}
 
 		SubmissionMarkId markId = new SubmissionMarkId(
@@ -216,16 +219,16 @@ public class SubmissionStatusService {
 	private static Long parsePositiveId(String rawNoticeVersionId) {
 		if (rawNoticeVersionId == null
 				|| !rawNoticeVersionId.matches(UpdateSubmissionStatusRequest.POSITIVE_ID_PATTERN)) {
-			throw SubmissionStatusException.invalidRequest("noticeVersionId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "noticeVersionId 값이 올바르지 않습니다.");
 		}
 		try {
 			long parsed = Long.parseLong(rawNoticeVersionId);
 			if (parsed <= 0) {
-				throw SubmissionStatusException.invalidRequest("noticeVersionId 값이 올바르지 않습니다.");
+				throw new ApplicationException(ErrorCode.INVALID_REQUEST, "noticeVersionId 값이 올바르지 않습니다.");
 			}
 			return parsed;
 		} catch (NumberFormatException exception) {
-			throw SubmissionStatusException.invalidRequest("noticeVersionId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "noticeVersionId 값이 올바르지 않습니다.");
 		}
 	}
 }

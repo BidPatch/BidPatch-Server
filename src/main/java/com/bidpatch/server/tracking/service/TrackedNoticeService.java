@@ -5,6 +5,8 @@ import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeAttachmentRepository;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.dto.NoticeAttachmentResponse;
 import com.bidpatch.server.tracking.dto.NoticeVersionPageResponse;
@@ -80,7 +82,7 @@ public class TrackedNoticeService {
 	@Transactional
 	public void untrackTrackedNotice(Long userId, Long trackedNoticeId) {
 		TrackedNotice trackedNotice = trackedNoticeRepository.findByIdAndUserIdForUpdate(trackedNoticeId, userId)
-				.orElseThrow(TrackedNoticeException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND, "추적 공고를 찾을 수 없습니다."));
 		trackedNotice.untrack(Instant.now());
 	}
 

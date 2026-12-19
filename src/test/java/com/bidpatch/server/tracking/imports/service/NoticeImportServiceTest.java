@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.tracking.imports.domain.NoticeImport;
 import com.bidpatch.server.tracking.imports.domain.NoticeImportItem;
 import com.bidpatch.server.tracking.imports.dto.NoticeImportCandidateRequest;
@@ -55,7 +56,7 @@ class NoticeImportServiceTest {
 		assertThat(service.createNoticeImport(2L, "request-key", candidates).importId()).isEqualTo("401");
 		assertThatThrownBy(() -> service.createNoticeImport(2L, "request-key",
 				List.of(new NoticeImportCandidateRequest("R26BK01503660", "002"))))
-				.isInstanceOf(NoticeImportException.class)
+				.isInstanceOf(ApplicationException.class)
 				.extracting("code").isEqualTo("IDEMPOTENCY_KEY_CONFLICT");
 		verify(imports).save(any(NoticeImport.class));
 	}
@@ -69,7 +70,7 @@ class NoticeImportServiceTest {
 	void rejectsInvalidIdempotencyKeysBeforeAccessingStorage(String key) {
 		assertThatThrownBy(() -> service.createNoticeImport(2L, key,
 				List.of(new NoticeImportCandidateRequest("R1", null))))
-				.isInstanceOf(NoticeImportException.class)
+				.isInstanceOf(ApplicationException.class)
 				.extracting("code").isEqualTo("INVALID_REQUEST");
 		verifyNoInteractions(imports, items, userRepository, client);
 	}
@@ -93,7 +94,7 @@ class NoticeImportServiceTest {
 	@MethodSource("invalidCandidates")
 	void rejectsInvalidCandidatesBeforeAccessingStorage(List<NoticeImportCandidateRequest> candidates) {
 		assertThatThrownBy(() -> service.createNoticeImport(2L, "request-key", candidates))
-				.isInstanceOf(NoticeImportException.class)
+				.isInstanceOf(ApplicationException.class)
 				.extracting("code").isEqualTo("INVALID_REQUEST");
 		verifyNoInteractions(imports, items, userRepository, client);
 	}
@@ -121,7 +122,7 @@ class NoticeImportServiceTest {
 	void cannotReadAnotherUsersImport() {
 		when(imports.findByIdAndUserId(42L, 23L)).thenReturn(Optional.empty());
 		assertThatThrownBy(() -> service.getNoticeImportResult(23L, 42L))
-				.isInstanceOf(NoticeImportException.class)
+				.isInstanceOf(ApplicationException.class)
 				.extracting("code").isEqualTo("RESOURCE_NOT_FOUND");
 		verifyNoInteractions(items);
 	}

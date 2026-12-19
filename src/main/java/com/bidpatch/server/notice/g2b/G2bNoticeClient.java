@@ -1,7 +1,8 @@
 package com.bidpatch.server.notice.g2b;
 
 import com.bidpatch.server.notice.domain.Notice;
-import com.bidpatch.server.notice.g2b.G2bLookupException.Reason;
+import com.bidpatch.server.notice.exception.G2bLookupException.Reason;
+import com.bidpatch.server.notice.exception.G2bLookupException;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;

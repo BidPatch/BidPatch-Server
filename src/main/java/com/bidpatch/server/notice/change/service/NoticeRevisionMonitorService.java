@@ -2,12 +2,12 @@ package com.bidpatch.server.notice.change.service;
 
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
 import com.bidpatch.server.notice.domain.Notice;
-import com.bidpatch.server.notice.g2b.G2bLookupException;
+import com.bidpatch.server.notice.exception.G2bLookupException;
+import com.bidpatch.server.notice.exception.NoticeCollectionException;
 import com.bidpatch.server.notice.g2b.G2bNoticeClient;
 import com.bidpatch.server.notice.g2b.G2bNoticeSnapshot;
-import com.bidpatch.server.notice.g2b.NoticeCollectionException;
-import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notice.g2b.NoticeOriginalCollector.CollectedOriginals;
+import com.bidpatch.server.notice.g2b.NoticeOriginalCollector;
 import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notice.version.domain.NoticeAttachment;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
@@ -26,7 +26,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -110,7 +109,6 @@ public class NoticeRevisionMonitorService {
 		this.enabled = enabled;
 	}
 
-	@Scheduled(cron = "${bidpatch.revision-monitor.cron:0 0 * * * *}", zone = "Asia/Seoul")
 	public void runHourlyCheck() {
 		if (!isActive()) {
 			return;

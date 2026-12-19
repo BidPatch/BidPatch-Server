@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.dto.DocumentPageResponse;
 import com.bidpatch.server.submission.document.dto.UploadDocumentResponse;
@@ -214,9 +215,9 @@ class DocumentServiceTest {
 
 	private static void assertError(Runnable action, HttpStatus status, String code) {
 		assertThatThrownBy(action::run)
-				.isInstanceOf(DocumentException.class)
+				.isInstanceOf(ApplicationException.class)
 				.satisfies(throwable -> {
-					DocumentException exception = (DocumentException) throwable;
+					ApplicationException exception = (ApplicationException) throwable;
 					assertThat(exception.getStatus()).isEqualTo(status);
 					assertThat(exception.getCode()).isEqualTo(code);
 				});

@@ -1,30 +1,28 @@
 package com.bidpatch.server.analysis.service;
 
 import com.bidpatch.server.analysis.client.FastApiAnalysisClient;
-import com.bidpatch.server.analysis.client.FastApiClientException;
-import com.bidpatch.server.analysis.client.FastApiClientException.Kind;
 import com.bidpatch.server.analysis.domain.AnalysisAttempt;
 import com.bidpatch.server.analysis.dto.AcceptedAnalysisResponse;
 import com.bidpatch.server.analysis.dto.AnalysisStatusResponse;
 import com.bidpatch.server.analysis.dto.DocumentReviewAnalysisResult;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
 import com.bidpatch.server.analysis.dto.RevisionAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
+import com.bidpatch.server.analysis.exception.FastApiClientException.Kind;
+import com.bidpatch.server.analysis.exception.FastApiClientException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.change.domain.NoticeChange;
 import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
 import com.bidpatch.server.notice.change.service.RevisionAnalysisService;
-import com.bidpatch.server.notice.change.service.RevisionAnalysisValidationException;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisService;
-import com.bidpatch.server.notice.checklist.service.ChecklistAnalysisValidationException;
 import com.bidpatch.server.notification.service.NotificationDispatchService;
 import com.bidpatch.server.shared.domain.FailureDetails;
 import com.bidpatch.server.submission.review.domain.Review;
 import com.bidpatch.server.submission.review.repository.ReviewRepository;
-import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.submission.review.service.ReviewAnalysisService.StartReviewOutcome;
-import com.bidpatch.server.submission.review.service.ReviewAnalysisValidationException;
+import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,7 +35,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -143,8 +140,6 @@ public class AnalysisAttemptWorker {
 		this.clock = clock;
 	}
 
-	@Scheduled(fixedDelayString = "${bidpatch.analysis.poll-delay-ms:2000}",
-			initialDelayString = "${bidpatch.analysis.poll-delay-ms:2000}")
 	public void processNext() {
 		if (!fastApiAnalysisClient.isConfigured()) {
 			return;
@@ -358,9 +353,7 @@ public class AnalysisAttemptWorker {
 			return event;
 		} catch (FastApiClientException exception) {
 			return failAttemptAndMaybeRetry(attempt, target, exception.toFailureDetails(), now);
-		} catch (ChecklistAnalysisValidationException
-				| RevisionAnalysisValidationException
-				| ReviewAnalysisValidationException exception) {
+		} catch (AnalysisResultValidationException exception) {
 			FailureDetails invalid = new FailureDetails("ANALYSIS_RESULT_INVALID", exception.getMessage(), false);
 			return failAttemptAndMaybeRetry(attempt, target, invalid, now);
 		}

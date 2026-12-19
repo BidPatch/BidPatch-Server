@@ -133,6 +133,20 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 `NoticeRevisionMonitorService`는 `BIDPATCH_G2B_SERVICE_KEY`가 설정된 경우 활성 추적 공고(`ACTIVE`/`UNKNOWN`) 전체를 매시간(`bidpatch.revision-monitor.cron`, 기본 `0 0 * * * *`, `Asia/Seoul`) 공고당 1회씩 확인합니다. 공식 차수·메타데이터 변경이 감지되거나 정기 실물 검증 주기(평소 7일 · 마감 24시간 이내 공고는 24시간)가 경과해 스냅샷 변경이 확인되면 새 공고 버전과 첨부를 저장하고 `REVISION` 분석을 예약합니다. 원본을 다시 받았는데 파일과 주요 값이 그대로면 새 버전을 만들지 않고 최신 버전의 메타데이터 지문(`source_metadata_hash`)만 갱신해, 파일과 무관한 값(`chgDt` 등)만 바뀐 공고를 다음 확인에서 다시 받지 않습니다. `bidpatch.revision-monitor.enabled=false`로 스케줄러를 끌 수 있습니다.
 
+## 주기 작업
+
+모든 주기 작업의 실행 시점(`@Scheduled`)은 `scheduler` 패키지에 모여 있고, 작업 내용은 각 기능의 워커·서비스에 있습니다. `BIDPATCH_SCHEDULING_ENABLED=false`(`bidpatch.scheduling.enabled`)로 모든 주기 작업을 한 번에 끌 수 있습니다. 실공고로 로컬 검증할 때처럼 메일·정정 감시·리마인더가 돌면 안 되는 경우에 씁니다. 작업별 켜기 속성도 그대로 쓸 수 있습니다.
+
+| 트리거 | 작업 | 주기 속성(기본값) | 작업별 켜기 |
+| --- | --- | --- | --- |
+| `AnalysisScheduler` | AI 분석 시도 전송·결과 폴링(`AnalysisAttemptWorker`) | `bidpatch.analysis.poll-delay-ms`(2초) | AI Agent 주소·서비스 토큰 설정 시 |
+| `NoticeImportScheduler` | 공고 가져오기 처리(`NoticeImportWorker`) | `bidpatch.import.poll-delay-ms`(2초) | 조달청 인증키 설정 시 |
+| `NoticeRevisionScheduler` | 정정공고 정기 확인(`NoticeRevisionMonitorService`) | `bidpatch.revision-monitor.cron`(매시 0분) | `bidpatch.revision-monitor.enabled` |
+| `DeadlineReminderScheduler` | 마감 24시간 전 리마인더(`DeadlineReminderService`) | `bidpatch.deadline-reminder.cron`(매시 10분) | `bidpatch.deadline-reminder.enabled` |
+| `EmailOutboxScheduler` | 메일 발송(`EmailOutboxWorker`)과 완료 행 정리 | `bidpatch.mail.outbox.poll-delay-ms`(5초), `bidpatch.mail.outbox.cleanup-cron`(매일 04:30) | `bidpatch.mail.outbox.enabled` |
+
+cron은 모두 `Asia/Seoul` 기준입니다. 서버를 여러 대 띄우면 정정 감시와 마감 리마인더가 인스턴스마다 실행되므로, 그 전에 분산 잠금을 이 패키지에 붙여야 합니다.
+
 ## 차수별 사용자 제출 완료 표시
 
 사용자가 나라장터에서 직접 제출한 뒤 BidPatch에 기록하는 표시 상태는 `submission_marks(tracked_notice_id, official_revision, unit_code)`에 저장됩니다. `GET /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses`로 선택한 공고 버전의 제출 단위와 표시 상태를 조회하고, `PUT /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses/{unitCode}`로 완료 표시(`markedSubmitted: true`) 또는 취소(`false`)를 기록합니다. 같은 공식 차수 내 스냅샷 버전이 바뀌어도 표시를 유지하며, 새 공식 차수가 생성되면 `제출 여부 미확인`으로 시작합니다.

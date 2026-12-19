@@ -6,6 +6,8 @@ import com.bidpatch.server.notification.dto.NotificationPageResponse;
 import com.bidpatch.server.notification.dto.NotificationResponse;
 import com.bidpatch.server.notification.dto.UnreadCountResponse;
 import com.bidpatch.server.notification.repository.NotificationRepository;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -44,10 +46,10 @@ public class NotificationService {
 	) {
 		int pageSize = limit == null ? DEFAULT_LIMIT : limit;
 		if (pageSize < 1 || pageSize > MAX_LIMIT) {
-			throw NotificationException.invalidRequest("limit은 1 이상 100 이하여야 합니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "limit은 1 이상 100 이하여야 합니다.");
 		}
 		if (cursor != null && cursor <= 0) {
-			throw NotificationException.invalidRequest("cursor 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "cursor 값이 올바르지 않습니다.");
 		}
 
 		boolean onlyUnread = Boolean.TRUE.equals(unreadOnly);
@@ -77,10 +79,10 @@ public class NotificationService {
 	@Transactional
 	public NotificationResponse markRead(Long userId, Long notificationId) {
 		if (notificationId == null || notificationId <= 0) {
-			throw NotificationException.invalidRequest("notificationId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "notificationId 값이 올바르지 않습니다.");
 		}
 		Notification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
-				.orElseThrow(NotificationException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND, "알림을 찾을 수 없습니다."));
 		notification.markRead(clock.instant());
 		return NotificationResponse.from(notification);
 	}

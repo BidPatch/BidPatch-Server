@@ -5,6 +5,7 @@ import com.bidpatch.server.analysis.dto.AnalysisChecklistItem;
 import com.bidpatch.server.analysis.dto.AnalysisNoticeEvidence;
 import com.bidpatch.server.analysis.dto.AnalysisSubmissionUnit;
 import com.bidpatch.server.analysis.dto.InitialChecklistAnalysisResult;
+import com.bidpatch.server.analysis.exception.AnalysisResultValidationException;
 import com.bidpatch.server.analysis.repository.AnalysisAttemptRepository;
 import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.domain.ChecklistItem;
@@ -71,15 +72,15 @@ public class ChecklistAnalysisService {
 			return;
 		}
 		if (result == null) {
-			throw new ChecklistAnalysisValidationException("체크리스트 분석 결과가 비어 있습니다.");
+			throw new AnalysisResultValidationException("체크리스트 분석 결과가 비어 있습니다.");
 		}
 		Long expectedVersionId = checklist.getNoticeVersion().getId();
 		Long actualVersionId = parsePositiveId(result.noticeVersionId(), "noticeVersionId");
 		if (!expectedVersionId.equals(actualVersionId)) {
-			throw new ChecklistAnalysisValidationException("체크리스트 분석 결과의 공고 버전 ID가 일치하지 않습니다.");
+			throw new AnalysisResultValidationException("체크리스트 분석 결과의 공고 버전 ID가 일치하지 않습니다.");
 		}
 		if (result.checklistItems() == null || result.submissionUnits() == null) {
-			throw new ChecklistAnalysisValidationException("체크리스트 항목 또는 제출 단위 목록이 누락되었습니다.");
+			throw new AnalysisResultValidationException("체크리스트 항목 또는 제출 단위 목록이 누락되었습니다.");
 		}
 
 		Set<Long> validAttachmentIds = noticeAttachmentRepository
@@ -108,17 +109,17 @@ public class ChecklistAnalysisService {
 			AnalysisChecklistItem raw = rawItems.get(index);
 			int expectedPosition = index + 1;
 			if (raw == null) {
-				throw new ChecklistAnalysisValidationException("체크리스트 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("체크리스트 항목이 비어 있습니다.");
 			}
 			if (raw.position() == null || raw.position() != expectedPosition) {
-				throw new ChecklistAnalysisValidationException("체크리스트 position은 1부터 연속이어야 합니다.");
+				throw new AnalysisResultValidationException("체크리스트 position은 1부터 연속이어야 합니다.");
 			}
 			if (raw.previousItemId() != null) {
-				throw new ChecklistAnalysisValidationException("최초 체크리스트 항목에는 previousItemId를 지정할 수 없습니다.");
+				throw new AnalysisResultValidationException("최초 체크리스트 항목에는 previousItemId를 지정할 수 없습니다.");
 			}
 			String title = requireNonBlank(raw.title(), "체크리스트 항목 제목");
 			if (title.length() > MAX_TITLE_LENGTH) {
-				throw new ChecklistAnalysisValidationException("체크리스트 항목 제목 길이가 상한을 초과했습니다.");
+				throw new AnalysisResultValidationException("체크리스트 항목 제목 길이가 상한을 초과했습니다.");
 			}
 			List<String> requiredDocuments = validateRequiredDocuments(raw.requiredDocuments());
 			List<NoticeEvidence> evidence = validateEvidence(raw.evidence(), expectedVersionId, validAttachmentIds);
@@ -148,11 +149,11 @@ public class ChecklistAnalysisService {
 		Set<UnitCode> seenCodes = new HashSet<>();
 		for (AnalysisSubmissionUnit raw : rawUnits) {
 			if (raw == null) {
-				throw new ChecklistAnalysisValidationException("제출 단위 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("제출 단위 항목이 비어 있습니다.");
 			}
 			UnitCode code = parseUnitCode(raw.unitCode());
 			if (!seenCodes.add(code)) {
-				throw new ChecklistAnalysisValidationException("제출 단위 코드가 중복되었습니다: " + code);
+				throw new AnalysisResultValidationException("제출 단위 코드가 중복되었습니다: " + code);
 			}
 			String label = requireNonBlank(raw.label(), "제출 단위 이름");
 			List<NoticeEvidence> evidence = validateEvidence(raw.evidence(), expectedVersionId, validAttachmentIds);
@@ -163,7 +164,7 @@ public class ChecklistAnalysisService {
 
 	private List<String> validateRequiredDocuments(List<String> rawDocuments) {
 		if (rawDocuments == null) {
-			throw new ChecklistAnalysisValidationException("필요 서류 목록이 누락되었습니다.");
+			throw new AnalysisResultValidationException("필요 서류 목록이 누락되었습니다.");
 		}
 		List<String> normalized = new ArrayList<>(rawDocuments.size());
 		for (String name : rawDocuments) {
@@ -178,22 +179,22 @@ public class ChecklistAnalysisService {
 			Set<Long> validAttachmentIds
 	) {
 		if (rawEvidence == null || rawEvidence.isEmpty()) {
-			throw new ChecklistAnalysisValidationException("원문 근거가 누락되었습니다.");
+			throw new AnalysisResultValidationException("원문 근거가 누락되었습니다.");
 		}
 		List<NoticeEvidence> result = new ArrayList<>(rawEvidence.size());
 		for (AnalysisNoticeEvidence raw : rawEvidence) {
 			if (raw == null) {
-				throw new ChecklistAnalysisValidationException("원문 근거 항목이 비어 있습니다.");
+				throw new AnalysisResultValidationException("원문 근거 항목이 비어 있습니다.");
 			}
 			Long versionId = parsePositiveId(raw.noticeVersionId(), "evidence.noticeVersionId");
 			if (!expectedVersionId.equals(versionId)) {
-				throw new ChecklistAnalysisValidationException("원문 근거의 공고 버전 ID가 일치하지 않습니다.");
+				throw new AnalysisResultValidationException("원문 근거의 공고 버전 ID가 일치하지 않습니다.");
 			}
 			Long attachmentId = null;
 			if (raw.attachmentId() != null) {
 				attachmentId = parsePositiveId(raw.attachmentId(), "evidence.attachmentId");
 				if (!validAttachmentIds.contains(attachmentId)) {
-					throw new ChecklistAnalysisValidationException("해당 공고 버전에 존재하지 않는 첨부 ID입니다: " + attachmentId);
+					throw new AnalysisResultValidationException("해당 공고 버전에 존재하지 않는 첨부 ID입니다: " + attachmentId);
 				}
 			}
 			String location = requireNonBlank(raw.location(), "근거 위치");
@@ -205,33 +206,33 @@ public class ChecklistAnalysisService {
 
 	private static UnitCode parseUnitCode(String rawCode) {
 		if (rawCode == null || rawCode.isBlank()) {
-			throw new ChecklistAnalysisValidationException("제출 단위 코드가 비어 있습니다.");
+			throw new AnalysisResultValidationException("제출 단위 코드가 비어 있습니다.");
 		}
 		try {
 			return UnitCode.valueOf(rawCode.strip());
 		} catch (IllegalArgumentException exception) {
-			throw new ChecklistAnalysisValidationException("허용되지 않은 제출 단위 코드입니다: " + rawCode);
+			throw new AnalysisResultValidationException("허용되지 않은 제출 단위 코드입니다: " + rawCode);
 		}
 	}
 
 	private static Long parsePositiveId(String raw, String fieldName) {
 		if (raw == null || raw.isBlank()) {
-			throw new ChecklistAnalysisValidationException(fieldName + " 값이 비어 있습니다.");
+			throw new AnalysisResultValidationException(fieldName + " 값이 비어 있습니다.");
 		}
 		try {
 			long parsed = Long.parseLong(raw.strip());
 			if (parsed <= 0) {
-				throw new ChecklistAnalysisValidationException(fieldName + " 값은 양수여야 합니다.");
+				throw new AnalysisResultValidationException(fieldName + " 값은 양수여야 합니다.");
 			}
 			return parsed;
 		} catch (NumberFormatException exception) {
-			throw new ChecklistAnalysisValidationException(fieldName + " 형식이 올바르지 않습니다.");
+			throw new AnalysisResultValidationException(fieldName + " 형식이 올바르지 않습니다.");
 		}
 	}
 
 	private static String requireNonBlank(String value, String label) {
 		if (value == null || value.isBlank()) {
-			throw new ChecklistAnalysisValidationException(label + "이(가) 비어 있습니다.");
+			throw new AnalysisResultValidationException(label + "이(가) 비어 있습니다.");
 		}
 		return value.strip();
 	}

@@ -6,6 +6,8 @@ import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.shared.domain.FailureDetails;
+import com.bidpatch.server.shared.exception.ApplicationException;
+import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.submission.document.domain.Document;
 import com.bidpatch.server.submission.document.repository.DocumentRepository;
 import com.bidpatch.server.submission.review.domain.Review;
@@ -59,24 +61,24 @@ public class ReviewService {
 			Long cursor
 	) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
-			throw ReviewException.invalidRequest("trackedNoticeId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
 		if (noticeVersionId != null && noticeVersionId <= 0) {
-			throw ReviewException.invalidRequest("noticeVersionId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "noticeVersionId 값이 올바르지 않습니다.");
 		}
 		if (reviewId != null && reviewId <= 0) {
-			throw ReviewException.invalidRequest("reviewId 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "reviewId 값이 올바르지 않습니다.");
 		}
 		int pageSize = limit == null ? DEFAULT_PAGE_SIZE : limit;
 		if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-			throw ReviewException.invalidRequest("limit은 1 이상 100 이하이어야 합니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "limit은 1 이상 100 이하이어야 합니다.");
 		}
 		if (cursor != null && cursor <= 0) {
-			throw ReviewException.invalidRequest("cursor 값이 올바르지 않습니다.");
+			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "cursor 값이 올바르지 않습니다.");
 		}
 
 		OwnedTrackedNotice owned = trackedNoticeRepository.findOwnedActiveById(userId, trackedNoticeId)
-				.orElseThrow(ReviewException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		Notice notice = owned.notice();
 
 		if (reviewId != null) {
@@ -88,7 +90,7 @@ public class ReviewService {
 		NoticeVersion targetVersion;
 		if (noticeVersionId != null) {
 			targetVersion = noticeVersionRepository.findByIdAndNotice_Id(noticeVersionId, notice.getId())
-					.orElseThrow(ReviewException::notFound);
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		} else {
 			if (latestVersion.isEmpty()) {
 				return preCollectionResponse(notice);
@@ -110,15 +112,15 @@ public class ReviewService {
 			Long cursor
 	) {
 		Review review = reviewRepository.findByIdAndTrackedNoticeId(reviewId, trackedNoticeId)
-				.orElseThrow(ReviewException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		Checklist checklist = checklistRepository.findById(review.getChecklistId())
-				.orElseThrow(ReviewException::notFound);
+				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 		NoticeVersion version = checklist.getNoticeVersion();
 		if (!version.getNotice().getId().equals(notice.getId())) {
-			throw ReviewException.notFound();
+			throw new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND);
 		}
 		if (requestedVersionId != null && !version.getId().equals(requestedVersionId)) {
-			throw ReviewException.notFound();
+			throw new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND);
 		}
 		HistoryPage historyPage = loadHistory(trackedNoticeId, checklist.getId(), pageSize, cursor);
 		return buildReviewResponse(version.getId(), review, historyPage);
