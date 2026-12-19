@@ -41,6 +41,7 @@ public class SubmissionStatusController {
 			@User UserSummary user,
 			@PathVariable Long trackedNoticeId,
 			@PathVariable String unitCode,
+			@RequestParam(defaultValue = "false") boolean requireLatest,
 			@Valid @RequestBody UpdateSubmissionStatusRequest request
 	) {
 		UpdateSubmissionStatusResponse response = submissionStatusService.updateSubmissionStatus(
@@ -48,7 +49,8 @@ public class SubmissionStatusController {
 				trackedNoticeId,
 				unitCode,
 				request.noticeVersionId(),
-				request.markedSubmitted()
+				request.markedSubmitted(),
+				requireLatest
 		);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
 	}

@@ -13,14 +13,14 @@ class UserServiceConfigurationTest {
 		MockEnvironment production = new MockEnvironment();
 		production.setActiveProfiles("prod");
 
-		assertThatThrownBy(() -> new UserService(null, null, null, null, null, null, null, false, production))
+		assertThatThrownBy(() -> new UserService(null, null, null, null, null, null, null, false, production, null))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("bidpatch.auth.email-verification.required");
 	}
 
 	@Test
 	void allowsOptionalEmailVerificationOutsideProduction() {
-		assertThatCode(() -> new UserService(null, null, null, null, null, null, null, false, new MockEnvironment()))
+		assertThatCode(() -> new UserService(null, null, null, null, null, null, null, false, new MockEnvironment(), null))
 				.doesNotThrowAnyException();
 	}
 }

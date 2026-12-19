@@ -8,4 +8,9 @@ import com.bidpatch.server.mail.exception.EmailDeliveryException;
  */
 public interface EmailSender {
 	void send(EmailMessage message);
+
+	/** SMTP와 대역 사이에서 기존 승인 건이 다른 방식으로 발송되지 않게 구분한다. */
+	default boolean isLive() {
+		return false;
+	}
 }

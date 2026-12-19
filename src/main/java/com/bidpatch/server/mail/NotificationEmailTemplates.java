@@ -151,7 +151,7 @@ public final class NotificationEmailTemplates {
 			}
 		}
 		if (mail.autoReviewStarted()) {
-			String review = "올려 둔 서류를 다시 검토하고 있어요. 보완할 부분이 있으면 메일로 알려 드릴게요.";
+			String review = "올려 둔 서류를 다시 검토하고 있어요. 보완할 부분이 있으면 알림에서 메일 초안을 검토하고 승인할 수 있어요.";
 			text.append('\n').append(review).append('\n');
 			html.append(p(review));
 		}

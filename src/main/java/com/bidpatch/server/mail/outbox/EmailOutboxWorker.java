@@ -1,12 +1,7 @@
 package com.bidpatch.server.mail.outbox;
 
-import com.bidpatch.server.mail.EmailMessage;
 import com.bidpatch.server.mail.EmailSender;
-import com.bidpatch.server.mail.exception.EmailDeliveryException;
-import com.bidpatch.server.tracking.domain.TrackedNotice;
-import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
-import com.bidpatch.server.user.domain.User;
-import com.bidpatch.server.user.repository.UserRepository;
+import com.bidpatch.server.notification.service.NotificationDeliveryPolicy;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,8 +33,8 @@ public class EmailOutboxWorker {
 			Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15), Duration.ofHours(1));
 
 	private final EmailOutboxRepository outboxRepository;
-	private final UserRepository userRepository;
-	private final TrackedNoticeRepository trackedNoticeRepository;
+	private final EmailOutboxService emailOutboxService;
+	private final NotificationDeliveryPolicy notificationDeliveryPolicy;
 	private final EmailSender emailSender;
 	private final TransactionTemplate transactions;
 	private final Clock clock;
@@ -49,21 +44,21 @@ public class EmailOutboxWorker {
 	@Autowired
 	public EmailOutboxWorker(
 			EmailOutboxRepository outboxRepository,
-			UserRepository userRepository,
-			TrackedNoticeRepository trackedNoticeRepository,
+			EmailOutboxService emailOutboxService,
+			NotificationDeliveryPolicy notificationDeliveryPolicy,
 			EmailSender emailSender,
 			PlatformTransactionManager transactionManager,
 			@Value("${bidpatch.mail.outbox.enabled:true}") boolean enabled,
 			@Value("${bidpatch.mail.outbox.max-attempts:5}") int maxAttempts
 	) {
-		this(outboxRepository, userRepository, trackedNoticeRepository, emailSender, transactionManager,
+		this(outboxRepository, emailOutboxService, notificationDeliveryPolicy, emailSender, transactionManager,
 				Clock.systemUTC(), enabled, maxAttempts);
 	}
 
 	EmailOutboxWorker(
 			EmailOutboxRepository outboxRepository,
-			UserRepository userRepository,
-			TrackedNoticeRepository trackedNoticeRepository,
+			EmailOutboxService emailOutboxService,
+			NotificationDeliveryPolicy notificationDeliveryPolicy,
 			EmailSender emailSender,
 			PlatformTransactionManager transactionManager,
 			Clock clock,
@@ -71,8 +66,8 @@ public class EmailOutboxWorker {
 			int maxAttempts
 	) {
 		this.outboxRepository = outboxRepository;
-		this.userRepository = userRepository;
-		this.trackedNoticeRepository = trackedNoticeRepository;
+		this.emailOutboxService = emailOutboxService;
+		this.notificationDeliveryPolicy = notificationDeliveryPolicy;
 		this.emailSender = emailSender;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.clock = clock;
@@ -101,19 +96,20 @@ public class EmailOutboxWorker {
 	/** 보낼 차례가 된 메일을 최대 {@value #BATCH_SIZE}건 보내고 처리한 건수를 돌려준다. */
 	public int processBatch() {
 		Instant now = clock.instant();
-		List<Long> claimed = transactions.execute(status -> {
-			List<Long> ids = new ArrayList<>();
+		emailOutboxService.expireDrafts(now, BATCH_SIZE);
+		List<Claim> claimed = transactions.execute(status -> {
+			List<Claim> ids = new ArrayList<>();
 			for (EmailOutbox outbox : outboxRepository.lockDue(now, BATCH_SIZE)) {
 				outbox.claim(now, now.plus(LOCK_DURATION));
-				ids.add(outbox.getId());
+				ids.add(new Claim(outbox.getId(), outbox.getAttemptCount()));
 			}
 			return ids;
 		});
 		if (claimed == null) {
 			return 0;
 		}
-		for (Long id : claimed) {
-			deliver(id);
+		for (Claim claim : claimed) {
+			deliver(claim);
 		}
 		return claimed.size();
 	}
@@ -121,67 +117,62 @@ public class EmailOutboxWorker {
 	public int cleanup() {
 		Instant before = clock.instant().minus(RETENTION);
 		Integer deleted = transactions.execute(status -> outboxRepository.deleteFinishedBefore(
-				List.of(EmailOutbox.Status.SENT, EmailOutbox.Status.SKIPPED, EmailOutbox.Status.FAILED), before));
+				List.of(EmailOutbox.Status.SENT, EmailOutbox.Status.SKIPPED, EmailOutbox.Status.FAILED,
+						EmailOutbox.Status.REJECTED, EmailOutbox.Status.CANCELLED), before));
 		return deleted == null ? 0 : deleted;
 	}
 
-	private void deliver(Long id) {
-		Optional<EmailOutbox> loaded = outboxRepository.findById(id);
-		if (loaded.isEmpty()) {
-			return;
-		}
-		EmailOutbox outbox = loaded.get();
-		String skipReason = skipReason(outbox, clock.instant());
-		if (skipReason != null) {
-			finish(id, row -> row.markSkipped(clock.instant(), skipReason));
-			return;
-		}
+	private void deliver(Claim claim) {
+		Long id = claim.id();
 		try {
-			emailSender.send(new EmailMessage(
-					outbox.getRecipientEmail(), outbox.getSubject(), outbox.getTextBody(), outbox.getHtmlBody()));
-		} catch (EmailDeliveryException exception) {
+			Optional<EmailOutbox> loaded = outboxRepository.findById(id).filter(claim::owns);
+			if (loaded.isEmpty()) {
+				return;
+			}
+			EmailOutbox outbox = loaded.get();
+			if (!outbox.getLockedUntil().isAfter(clock.instant())) {
+				return;
+			}
+			NotificationDeliveryPolicy.Delivery delivery = notificationDeliveryPolicy.prepare(outbox, clock.instant());
+			if (delivery.skipReason() != null) {
+				finish(claim, row -> row.markSkipped(clock.instant(), delivery.skipReason()));
+				return;
+			}
+			Instant sendingAt = clock.instant();
+			if (!outbox.getLockedUntil().isAfter(sendingAt)) {
+				return;
+			}
+			if (outbox.getExpiresAt() != null && !outbox.getExpiresAt().isAfter(sendingAt)) {
+				finish(claim, row -> row.markSkipped(sendingAt, "EXPIRED"));
+				return;
+			}
+			emailSender.send(delivery.message());
+		} catch (RuntimeException exception) {
 			String error = describe(exception);
-			int attempts = outbox.getAttemptCount();
+			int attempts = claim.attempts();
 			Instant failedAt = clock.instant();
 			if (attempts >= maxAttempts) {
 				log.warn("메일 발송을 포기했습니다 (outboxId={}, attempts={}, error={})", id, attempts, error);
-				finish(id, row -> row.markFailed(failedAt, error));
+				finish(claim, row -> row.markFailed(failedAt, error));
 			} else {
 				Instant next = failedAt.plus(backoff(attempts));
 				log.info("메일 발송에 실패해 다시 시도합니다 (outboxId={}, attempts={}, next={})", id, attempts, next);
-				finish(id, row -> row.markRetry(failedAt, next, error));
+				finish(claim, row -> row.markRetry(failedAt, next, error));
 			}
 			return;
 		}
-		finish(id, row -> row.markSent(clock.instant()));
+		finish(claim, row -> row.markSent(clock.instant()));
 	}
 
-	private String skipReason(EmailOutbox outbox, Instant now) {
-		if (outbox.getExpiresAt() != null && !outbox.getExpiresAt().isAfter(now)) {
-			return "EXPIRED";
+	private record Claim(Long id, int attempts) {
+		boolean owns(EmailOutbox row) {
+			return row.getStatus() == EmailOutbox.Status.SENDING && row.getAttemptCount() == attempts;
 		}
-		Optional<User> user = userRepository.findById(outbox.getUserId());
-		if (user.isEmpty()) {
-			return "USER_NOT_FOUND";
-		}
-		if (!EmailOutboxService.canReceive(user.get())) {
-			return "NOTIFICATIONS_DISABLED";
-		}
-		if (outbox.getTrackedNoticeId() != null) {
-			Optional<TrackedNotice> tracked = trackedNoticeRepository.findById(outbox.getTrackedNoticeId());
-			if (tracked.isEmpty() || tracked.get().getUntrackedAt() != null) {
-				return "UNTRACKED";
-			}
-		}
-		return null;
 	}
 
-	private void finish(Long id, Consumer<EmailOutbox> update) {
-		transactions.executeWithoutResult(status -> outboxRepository.findById(id).ifPresent(row -> {
-			if (row.getStatus() == EmailOutbox.Status.SENDING) {
-				update.accept(row);
-			}
-		}));
+	private void finish(Claim claim, Consumer<EmailOutbox> update) {
+		transactions.executeWithoutResult(status ->
+				outboxRepository.findById(claim.id()).filter(claim::owns).ifPresent(update));
 	}
 
 	static Duration backoff(int attempts) {

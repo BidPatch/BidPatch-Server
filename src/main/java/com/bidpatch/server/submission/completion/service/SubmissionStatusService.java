@@ -4,6 +4,7 @@ import com.bidpatch.server.notice.checklist.domain.Checklist;
 import com.bidpatch.server.notice.checklist.domain.SubmissionUnit;
 import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.domain.Notice;
+import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
 import com.bidpatch.server.shared.exception.ApplicationException;
@@ -34,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SubmissionStatusService {
 
 	private final TrackedNoticeRepository trackedNoticeRepository;
+	private final NoticeRepository noticeRepository;
 	private final NoticeVersionRepository noticeVersionRepository;
 	private final ChecklistRepository checklistRepository;
 	private final SubmissionMarkRepository submissionMarkRepository;
@@ -42,12 +44,14 @@ public class SubmissionStatusService {
 	@Autowired
 	public SubmissionStatusService(
 			TrackedNoticeRepository trackedNoticeRepository,
+			NoticeRepository noticeRepository,
 			NoticeVersionRepository noticeVersionRepository,
 			ChecklistRepository checklistRepository,
 			SubmissionMarkRepository submissionMarkRepository
 	) {
 		this(
 				trackedNoticeRepository,
+				noticeRepository,
 				noticeVersionRepository,
 				checklistRepository,
 				submissionMarkRepository,
@@ -57,12 +61,14 @@ public class SubmissionStatusService {
 
 	SubmissionStatusService(
 			TrackedNoticeRepository trackedNoticeRepository,
+			NoticeRepository noticeRepository,
 			NoticeVersionRepository noticeVersionRepository,
 			ChecklistRepository checklistRepository,
 			SubmissionMarkRepository submissionMarkRepository,
 			Clock clock
 	) {
 		this.trackedNoticeRepository = trackedNoticeRepository;
+		this.noticeRepository = noticeRepository;
 		this.noticeVersionRepository = noticeVersionRepository;
 		this.checklistRepository = checklistRepository;
 		this.submissionMarkRepository = submissionMarkRepository;
@@ -140,6 +146,18 @@ public class SubmissionStatusService {
 			String rawNoticeVersionId,
 			Boolean markedSubmitted
 	) {
+		return updateSubmissionStatus(userId, trackedNoticeId, unitCode, rawNoticeVersionId, markedSubmitted, false);
+	}
+
+	@Transactional
+	public UpdateSubmissionStatusResponse updateSubmissionStatus(
+			Long userId,
+			Long trackedNoticeId,
+			String unitCode,
+			String rawNoticeVersionId,
+			Boolean markedSubmitted,
+			boolean requireLatest
+	) {
 		if (trackedNoticeId == null || trackedNoticeId <= 0) {
 			throw new ApplicationException(ErrorCode.INVALID_REQUEST, "trackedNoticeId 값이 올바르지 않습니다.");
 		}
@@ -155,9 +173,22 @@ public class SubmissionStatusService {
 				.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(trackedNoticeId, userId)
 				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
 
-		NoticeVersion targetVersion = noticeVersionRepository
-				.findByIdAndNotice_Id(noticeVersionId, trackedNotice.getNoticeId())
+		Long noticeId = trackedNotice.getNoticeId();
+		if (requireLatest) {
+			// 수집기와 정정 감시기가 새 버전을 저장할 때 잠그는 공고 행이다.
+			// 일반 조회로 읽기 스냅샷을 만들기 전에 잠그고 표시 저장까지 유지한다.
+			noticeRepository.findByIdForUpdate(noticeId)
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
+		}
+		NoticeVersion targetVersion = noticeVersionRepository.findByIdAndNotice_Id(noticeVersionId, noticeId)
 				.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
+		if (requireLatest) {
+			NoticeVersion latest = noticeVersionRepository.findFirstByNotice_IdOrderByVersionNumberDesc(noticeId)
+					.orElseThrow(() -> new ApplicationException(ErrorCode.RESOURCE_NOT_FOUND));
+			if (!noticeVersionId.equals(latest.getId())) {
+				throw new ApplicationException(ErrorCode.SUBMISSION_CHANGED);
+			}
+		}
 
 		String officialRevision = normalizeOfficialRevision(targetVersion.getOfficialRevision());
 		if (officialRevision == null) {

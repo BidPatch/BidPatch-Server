@@ -13,6 +13,9 @@ import com.bidpatch.server.notice.change.repository.NoticeChangeRepository;
 import com.bidpatch.server.notice.domain.Notice;
 import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notification.service.NotificationDispatchService;
+import com.bidpatch.server.submission.document.domain.Document;
+import com.bidpatch.server.submission.document.repository.DocumentRepository;
+import com.bidpatch.server.submission.review.service.ReviewAnalysisService;
 import com.bidpatch.server.submission.review.domain.Review;
 import com.bidpatch.server.submission.review.domain.ReviewItem;
 import com.bidpatch.server.submission.review.repository.ReviewItemRepository;
@@ -114,6 +117,9 @@ class NotificationApiTests {
 	TrackedNoticeRepository trackedNoticeRepository;
 
 	@Autowired
+	DocumentRepository documentRepository;
+
+	@Autowired
 	ReviewRepository reviewRepository;
 
 	@Autowired
@@ -145,7 +151,7 @@ class NotificationApiTests {
 			userIds.add(owner.getId());
 			userIds.add(other.getId());
 
-			Instant now = Instant.now();
+			Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
 			Notice notice = noticeRepository.saveAndFlush(new Notice(
 					"R26BK-NTF-" + suffix,
 					Notice.ProcurementRoute.SERVICE,
@@ -290,13 +296,13 @@ class NotificationApiTests {
 	}
 
 	@Test
-	void queuesRevisionAndActionRequiredMailsOnlyForVerifiedSubscribedTrackers() {
+	void sendsRevisionButRequiresOwnerDecisionForAutoReview() throws Exception {
 		List<Long> userIds = new ArrayList<>();
 		List<Long> noticeIds = new ArrayList<>();
 		try {
 			String suffix = UUID.randomUUID().toString().substring(0, 8);
 			User subscriber = userRepository.saveAndFlush(new User("구독자", "mail-on-" + suffix + "@bidpatch.test",
-					"test-hash", Instant.parse("2026-12-18T00:00:00Z")));
+					passwordEncoder.encode("Password123!"), Instant.parse("2026-12-18T00:00:00Z")));
 			User unverified = saveUser("미인증", "mail-unverified-" + suffix + "@bidpatch.test", "Password123!");
 			User optedOut = new User("수신 거부", "mail-off-" + suffix + "@bidpatch.test", "test-hash",
 					Instant.parse("2026-12-18T00:00:00Z"));
@@ -306,7 +312,7 @@ class NotificationApiTests {
 			userIds.add(unverified.getId());
 			userIds.add(optedOut.getId());
 
-			Instant now = Instant.now();
+			Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
 			Notice notice = noticeRepository.saveAndFlush(new Notice("R26BK-MAIL-" + suffix,
 					Notice.ProcurementRoute.SERVICE, Notice.Status.ACTIVE, now, Notice.CollectionStatus.READY, null, now));
 			noticeIds.add(notice.getId());
@@ -334,8 +340,11 @@ class NotificationApiTests {
 			trackedNoticeRepository.saveAndFlush(new TrackedNotice(unverified.getId(), notice.getId(), now, null));
 			trackedNoticeRepository.saveAndFlush(new TrackedNotice(optedOut.getId(), notice.getId(), now, null));
 
+			Document document = documentRepository.saveAndFlush(new Document(subscribed.getId(), null,
+					"제안서.pdf", "application/pdf", 128L, suffix + ".pdf", suffix, "a".repeat(64), now, null));
 			Review autoReview = reviewRepository.saveAndFlush(Review.queued(
-					subscribed.getId(), checklist.getId(), "c".repeat(64), Review.TriggerSource.AUTO_REVISION, now));
+					subscribed.getId(), checklist.getId(), ReviewAnalysisService.documentSetHash(List.of(document)),
+					Review.TriggerSource.AUTO_REVISION, now));
 			reviewItemRepository.saveAndFlush(new ReviewItem(autoReview, item.getId(), ReviewItem.Status.MISSING,
 					"서약서 없음", "보안서약서를 올려 주세요", List.of(), List.of()));
 			transactionTemplate.executeWithoutResult(status ->
@@ -357,7 +366,7 @@ class NotificationApiTests {
 
 			emailOutboxWorker.processBatch();
 			ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
-			verify(emailSender, times(2)).send(sent.capture());
+			verify(emailSender, times(1)).send(sent.capture());
 			EmailMessage revisionMail = sent.getAllValues().get(0);
 			assertThat(revisionMail.to()).isEqualTo(subscriber.getEmail());
 			assertThat(revisionMail.subject()).isEqualTo("[BidPatch] 정정공고(001) 반영 · 공공 <클라우드> 운영 용역");
@@ -365,10 +374,41 @@ class NotificationApiTests {
 					"다시 검토하고 있어요",
 					"https://app.bidpatch.test/#/detail?id=" + subscribed.getId() + "&tab=changes");
 			assertThat(revisionMail.htmlBody()).contains("공공 &lt;클라우드&gt; 운영 용역").doesNotContain("<클라우드>");
-			EmailMessage actionMail = sent.getAllValues().get(1);
-			assertThat(actionMail.subject()).startsWith("[BidPatch] 정정 후 서류 보완 필요 1건");
-			assertThat(actionMail.textBody()).contains("[미확인] 보안서약서", "다음 조치: 보안서약서를 올려 주세요",
-					"&tab=checklist");
+			String ownerToken = login(subscriber.getEmail(), "Password123!");
+			String otherToken = login(unverified.getEmail(), "Password123!");
+			JsonNode page = json.readTree(get("/notifications", ownerToken).body()).path("items");
+			JsonNode review = page.get(0);
+			assertThat(review.path("emailStatus").asString()).isEqualTo("WAITING_APPROVAL");
+			assertThat(review.has("textBody")).isFalse();
+			assertThat(page.get(1).path("emailStatus").isNull()).isTrue();
+			String url = "/notifications/" + review.path("id").asString() + "/email";
+			assertThat(get("/notifications/" + page.get(1).path("id").asString() + "/email", ownerToken)
+					.statusCode()).isEqualTo(404);
+			assertThat(get(url, otherToken).statusCode()).isEqualTo(404);
+			String approve = "{\"action\":\"APPROVE\",\"revision\":0}";
+			assertThat(decide(url, otherToken, approve).statusCode()).isEqualTo(404);
+			assertThat(decide(url, ownerToken, "{\"action\":\"APPROVE\"}").statusCode()).isEqualTo(400);
+			assertThat(decide(url, ownerToken, "{\"action\":0,\"revision\":0}").statusCode()).isEqualTo(400);
+			HttpResponse<String> preview = get(url, ownerToken);
+			assertThat(preview.statusCode()).isEqualTo(200);
+			assertThat(preview.headers().firstValue("Cache-Control")).contains("no-store");
+			assertThat(preview.body()).doesNotContain(subscriber.getEmail(), "htmlBody");
+			JsonNode actionMail = json.readTree(preview.body());
+			assertThat(actionMail.path("subject").asString()).startsWith("[BidPatch] 정정 후 서류 보완 필요 1건");
+			assertThat(actionMail.path("textBody").asString()).contains("[미확인] 보안서약서",
+					"다음 조치: 보안서약서를 올려 주세요", "&tab=checklist");
+			assertThat(actionMail.path("simulated").asBoolean()).isTrue();
+			assertThat(actionMail.path("officialRevision").asString()).isEqualTo("001");
+			assertThat(actionMail.path("revision").asLong()).isZero();
+			assertThat(actionMail.path("allowedActions")).hasSize(2);
+			assertThat(json.readTree(decide(url, ownerToken, approve).body()).path("status").asString())
+					.isEqualTo("PENDING");
+			assertThat(decide(url, ownerToken, approve).statusCode()).isEqualTo(200);
+			assertThat(decide(url, ownerToken, "{\"action\":\"REJECT\",\"revision\":0}").statusCode()).isEqualTo(409);
+			assertThat(json.readTree(decide(url, ownerToken, "{\"action\":\"CANCEL\",\"revision\":1}").body())
+					.path("status").asString()).isEqualTo("CANCELLED");
+			assertThat(emailOutboxWorker.processBatch()).isZero();
+			verify(emailSender, times(1)).send(sent.capture());
 		} finally {
 			cleanup(userIds, noticeIds);
 		}
@@ -407,6 +447,15 @@ class NotificationApiTests {
 		return http.send(request, HttpResponse.BodyHandlers.ofString());
 	}
 
+	private HttpResponse<String> decide(String path, String token, String payload) throws Exception {
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path))
+				.header("Content-Type", "application/json")
+				.header("Authorization", "Bearer " + token)
+				.method("PATCH", HttpRequest.BodyPublishers.ofString(payload))
+				.build();
+		return http.send(request, HttpResponse.BodyHandlers.ofString());
+	}
+
 	private HttpResponse<String> post(String path, String token) throws Exception {
 		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path))
 				.header("Accept", "application/json")
@@ -433,6 +482,8 @@ class NotificationApiTests {
 					delete from reviews
 					where tracked_notice_id in (select id from tracked_notices where user_id = ?)
 					""", userId);
+			jdbc.update("delete from documents where tracked_notice_id in "
+					+ "(select id from tracked_notices where user_id = ?)", userId);
 			jdbc.update("delete from tracked_notices where user_id = ?", userId);
 		}
 		for (Long noticeId : noticeIds) {

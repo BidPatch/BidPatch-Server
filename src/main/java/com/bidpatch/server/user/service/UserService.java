@@ -1,5 +1,6 @@
 package com.bidpatch.server.user.service;
 
+import com.bidpatch.server.mail.outbox.EmailOutboxRepository;
 import com.bidpatch.server.shared.exception.ApplicationException;
 import com.bidpatch.server.shared.exception.ErrorCode;
 import com.bidpatch.server.user.domain.User;
@@ -37,6 +38,7 @@ import java.util.Locale;
 public class UserService {
 
 	private final UserRepository userRepository;
+	private final EmailOutboxRepository emailOutboxRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final EmailAddresses emailAddresses;
 	private final SignupRateLimiter signupRateLimiter;
@@ -50,12 +52,13 @@ public class UserService {
 			SignupRateLimiter signupRateLimiter, AuthTokenService authTokenService,
 			AuthenticationManager accountAuthenticationManager, EmailVerificationService emailVerificationService,
 			@Value("${bidpatch.auth.email-verification.required:true}") boolean emailVerificationRequired,
-			Environment environment) {
+			Environment environment, EmailOutboxRepository emailOutboxRepository) {
 		if (!emailVerificationRequired && environment.acceptsProfiles(Profiles.of("prod"))) {
 			throw new IllegalStateException(
 					"bidpatch.auth.email-verification.required must be true for the production environment");
 		}
 		this.userRepository = userRepository;
+		this.emailOutboxRepository = emailOutboxRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.emailAddresses = emailAddresses;
 		this.signupRateLimiter = signupRateLimiter;
@@ -137,6 +140,10 @@ public class UserService {
 		User user = userRepository.findById(userId)
 				.orElseThrow(() -> new ApplicationException(ErrorCode.AUTH_REQUIRED));
 		user.updateEmailNotifications(request.emailNotificationsEnabled());
+		if (!request.emailNotificationsEnabled()) {
+			// 다시 켜도 이전 초안이나 기존 승인이 부활하지 않게 같은 트랜잭션에서 종료한다.
+			emailOutboxRepository.revokePendingDrafts(userId, clock.instant());
+		}
 		return UserSummary.from(user);
 	}
 

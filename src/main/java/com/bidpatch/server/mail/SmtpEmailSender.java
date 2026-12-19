@@ -26,6 +26,11 @@ class SmtpEmailSender implements EmailSender {
 	}
 
 	@Override
+	public boolean isLive() {
+		return true;
+	}
+
+	@Override
 	public void send(EmailMessage message) {
 		try {
 			MimeMessage mime = javaMailSender.createMimeMessage();

@@ -8,6 +8,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface DeadlineReminderRepository extends JpaRepository<DeadlineReminder, Long> {
 
+	List<DeadlineReminder> findByNotificationId(Long notificationId);
+
 	@Query("""
 			select reminder.dueAt from DeadlineReminder reminder
 			where reminder.trackedNoticeId = :trackedNoticeId and reminder.officialRevision = :officialRevision

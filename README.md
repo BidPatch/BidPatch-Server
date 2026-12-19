@@ -2,6 +2,10 @@
 
 Spring Boot, Spring Web MVC, Spring Data JPA로 구성한 BidPatch 백엔드입니다.
 
+## 체크포인트 9 독립 실행
+
+JDK 21과 Docker가 있으면 저장소 루트에서 `./gradlew cp9Replay`를 실행합니다. 테스트 전용 MySQL·Redis와 가상 PDF만 사용합니다. 결과는 `build/reports/cp9/<runId>/index.md`에서 확인하세요. [재현·선택형 유료 실행·배포 주의사항](docs/cp9.md)을 먼저 읽어 주세요.
+
 ## 로컬 실행
 
 Java 21, 저장소의 Gradle Wrapper, MySQL을 사용합니다. MySQL에 `utf8mb4` 데이터베이스를 만들고, 해당 스키마에 테이블을 생성·수정할 수 있는 계정을 설정합니다. 애플리케이션 시작 시 Hibernate가 엔티티 매핑을 기준으로 테이블을 생성하거나 갱신합니다.
@@ -22,10 +26,10 @@ Agent에 공고와 검토 원본을 제공하려면 [읽기 뷰 설정](docs/age
 
 ## 검증과 빌드
 
-통합 테스트는 지정한 MySQL 스키마에 연결합니다. 계정 API 테스트는 Docker의 Testcontainers로 Redis를 실행합니다.
+일부 회귀 테스트는 지정한 스키마에서 메일 대기열을 비우고 제약을 변경합니다. 개발용 DB에 연결한 상태로 전체 `test` 작업을 실행하지 마세요. JDK 21, 로컬 Docker 엔진, Python 3.9 이상을 준비하고 아래 명령으로 [9-A 통합 검증](docs/cp9.md)을 실행하세요.
 
 ```sh
-./gradlew test bootJar
+python3 scripts/verify_cp9_spring.py
 ```
 
 실행 가능한 JAR은 `build/libs`에 생성됩니다.
@@ -102,11 +106,11 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 ## 나라장터 공고 가져오기
 
-크롬 확장이 선택한 공고번호를 보내면 Spring은 조달청 OpenAPI에서 해당 번호의 최신 차수와 제출 마감일을 확인합니다. 추적할 수 있는 공고는 로그인한 사용자의 목록에 등록합니다. [조달청 입찰공고정보서비스](https://www.data.go.kr/data/15129394/openapi.do)
+로그인한 사용자가 웹의 내 공고에 나라장터 입찰공고번호를 입력하면 Spring은 조달청 OpenAPI에서 해당 번호의 최신 차수와 제출 마감일을 확인합니다. 추적할 수 있는 공고는 로그인한 사용자의 목록에 등록합니다. [조달청 입찰공고정보서비스](https://www.data.go.kr/data/15129394/openapi.do)
 
 - `BIDPATCH_G2B_SERVICE_KEY`에 활용 승인된 공공데이터포털 인증키를 설정합니다. 인증키는 Spring 환경에 보관합니다.
 - `BIDPATCH_STORAGE_ROOT`는 수집한 공고문과 첨부 원본을 보관하는 저장소 경로입니다. 기본값은 `./storage`입니다.
-- `BIDPATCH_API_ORIGINS`가 필요한 개발 환경에서는 설치된 실사용 확장의 `chrome-extension://<확장 ID>`를 등록합니다. 웹 주소는 `BIDPATCH_WEB_ORIGIN`으로 설정합니다.
+- 웹 주소는 `BIDPATCH_WEB_ORIGIN`으로 설정합니다.
 
 `POST /api/v1/tracked-notice-imports`는 `Idempotency-Key`와 `candidates`를 받아 작업 ID를 `202`로 반환합니다. 워커는 공고를 추적 목록에 등록하고 원본을 가져옵니다. 가입한 사용자는 `GET /api/v1/tracked-notice-imports/{importId}`에서 자기 작업 결과를 확인할 수 있습니다.
 
@@ -114,9 +118,9 @@ mysql -h 127.0.0.1 -P 3307 -u bidpatch -p bidpatch < src/main/resources/db/email
 
 원본을 내려받을 때 첨부 목록은 조달청 첨부 전용 API(`getBidPblancListInfoAtchFileInfo02`, 업무구분 `bsnsDivCd` 물품 `1`·외자 `2`·공사 `3`·용역 `5`)에서 가져옵니다. 일반 공고 조회의 첨부 10칸(`ntceSpecDocUrl1`~`10`)에만 있는 링크도 더해 11번째 이후 첨부까지 보관하고, 첨부 행에 문서구분(`document_kind`, 예: `공고서`·`과업지시서`)과 순번(`source_sequence`)을 남깁니다. 공고문은 문서구분 `공고서` → `공고서(변환본)` → 파일명 순으로 고릅니다. 전용 API가 응답하지 않거나 목록이 불완전하면 일부만 저장하지 않고 재시도 가능한 `NOTICE_ATTACHMENT_LIST_UNAVAILABLE`로 끝내며, 전용 API에 첨부가 없으면(취소공고 등) 일반 조회 칸으로 목록을 만듭니다. 전용 API는 원본을 내려받을 때만 호출하므로 매시간 상태 확인의 호출 수는 늘지 않습니다.
 
-가져오기 결과의 `observedRevision`은 확장이 선택한 차수, `confirmedRevision`은 OpenAPI에서 확인한 차수, `collectedRevision`은 실제 원본과 함께 저장된 차수입니다. 기존 응답의 `officialRevision`은 `collectedRevision`과 같습니다. 수집 가능한 공고문을 확인할 수 없거나 원본 저장이 실패한 경우에는 이전에 저장된 버전과 실패 상태를 제공합니다.
+가져오기 결과의 `observedRevision`은 사용자가 전달한 차수, `confirmedRevision`은 OpenAPI에서 확인한 차수, `collectedRevision`은 실제 원본과 함께 저장된 차수입니다. 기존 응답의 `officialRevision`은 `collectedRevision`과 같습니다. 수집 가능한 공고문을 확인할 수 없거나 원본 저장이 실패한 경우에는 이전에 저장된 버전과 실패 상태를 제공합니다.
 
-실사용 확장은 [Client의 확장 설치 안내](https://github.com/BidPatch/BidPatch-Client/pull/9)에 따라 `dist`를 로드하고 이 Spring을 바라보게 빌드합니다. 현재 진행 중인 공개 공고로 등록을 검증하고, 종료된 공고에서는 추적 목록이 추가되지 않는지 확인합니다.
+웹에서 공고번호로 직접 등록합니다. 공고 수집에 성공하면 최초 체크리스트를 자동으로 예약하므로 실제 Agent 연결 시 모델 비용이 발생할 수 있습니다. 현재 진행 중인 공개 공고로 등록을 검증하고, 종료된 공고에서는 추적 목록이 추가되지 않는지 확인합니다.
 
 ## AI Agent 체크리스트·정정 비교·서류 검토 분석 연동
 
@@ -151,6 +155,8 @@ cron은 모두 `Asia/Seoul` 기준입니다. 서버를 여러 대 띄우면 정�
 
 사용자가 나라장터에서 직접 제출한 뒤 BidPatch에 기록하는 표시 상태는 `submission_marks(tracked_notice_id, official_revision, unit_code)`에 저장됩니다. `GET /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses`로 선택한 공고 버전의 제출 단위와 표시 상태를 조회하고, `PUT /api/v1/tracked-notices/{trackedNoticeId}/submission-statuses/{unitCode}`로 완료 표시(`markedSubmitted: true`) 또는 취소(`false`)를 기록합니다. 같은 공식 차수 내 스냅샷 버전이 바뀌어도 표시를 유지하며, 새 공식 차수가 생성되면 `제출 여부 미확인`으로 시작합니다.
 
+웹은 저장 시 `?requireLatest=true`를 붙입니다. 서버는 해당 공고를 잠근 뒤 최신 저장 버전과 요청한 `noticeVersionId`를 대조합니다. 같은 공식 차수라도 더 최근 저장 버전이 있으면 표시와 해제를 모두 중단하고 409(`SUBMISSION_CHANGED`)를 반환합니다. 이 옵션을 생략하거나 `false`로 지정한 기존 호출은 이전 버전의 표시도 관리할 수 있습니다.
+
 ## 인앱 알림
 
 체크리스트 생성 완료·실패, 정정공고 반영·실패, 수동·정정 자동 서류 검토 완료·보완 필요·실패, 최초 원문 수집 실패, 마감 24시간 전 리마인더(`DEADLINE_APPROACHING`)가 확정되면 커밋 직후 `notifications` 테이블에 사용자별 알림이 멱등 키(`dedup_key`) 기준으로 저장됩니다.
@@ -160,14 +166,17 @@ cron은 모두 `Asia/Seoul` 기준입니다. 서버를 여러 대 띄우면 정�
 - `PATCH /api/v1/notifications/{notificationId}/read`: 단건 읽음 처리 (멱등)
 - `POST /api/v1/notifications/read-all`: 내 미읽음 알림 전체 읽음 처리
 
+- `GET /api/v1/notifications/{notificationId}/email`은 본인 보완 메일의 수신자 마스킹, 평문, 상태와 허용 동작을 반환합니다.
+- `PATCH /api/v1/notifications/{notificationId}/email`은 `{"action":"APPROVE","revision":0}` 형태로 결정합니다. 거절은 `REJECT`, 승인 후 유예 시간 안의 취소는 `CANCEL`입니다. 최신 상태와 충돌하면 409, 본인 소유 초안이 없으면 404입니다. 응답의 `simulated`는 대역 여부입니다.
+
 ## 이메일 알림
 
-인앱 알림 중 아래 세 가지는 메일로도 보냅니다. 이메일 인증을 마쳤고 수신 설정을 켠 사용자만 받습니다. 새 계정과 기존 계정 모두 기본값은 켬입니다.
+인앱 알림 중 아래 세 종류에 이메일을 지원합니다. 정정 후 보완 메일은 본인이 초안별로 승인해야 합니다. 이메일 인증을 마쳤고 수신 설정을 켠 사용자만 받습니다. 새 계정과 기존 계정 모두 기본값은 켬입니다.
 
 | 메일 | 보내는 때 | 링크 탭 |
 | --- | --- | --- |
 | 정정공고 반영 | 정정 비교가 끝나면 추적 중인 사용자마다 | 변경 이력 |
-| 정정 후 서류 보완 필요 | 정정 뒤 자동 재검토에서 보완 필요·미확인 항목이 나오면 따로 한 통 (모두 충족이면 보내지 않음) | 체크리스트 |
+| 정정 후 서류 보완 필요 | 자동 재검토 결과 보완 필요·미확인 항목이 있으면 초안을 생성하고, 본인이 승인한 뒤 30초가 지나면 발송 가능 | 체크리스트 |
 | 마감 D-1 | 매시 10분(KST), 24시간 안의 입찰 마감·항목별 제출 기한을 추적 공고마다 묶어서. 미제출 단위가 있거나, 보완 필요가 남았거나, 제출 여부를 알 수 없을 때만 | 제출 표시 |
 
 - `PATCH /api/v1/users/me/notification-preferences` (`{"emailNotificationsEnabled": false}`)로 수신을 끄고 켭니다. `GET /api/v1/users/me`의 `user.emailNotificationsEnabled`로 현재 값을 봅니다.

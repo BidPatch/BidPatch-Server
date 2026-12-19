@@ -13,6 +13,7 @@ import com.bidpatch.server.notice.checklist.domain.SubmissionUnit;
 import com.bidpatch.server.notice.checklist.domain.UnitCode;
 import com.bidpatch.server.notice.checklist.repository.ChecklistRepository;
 import com.bidpatch.server.notice.domain.Notice;
+import com.bidpatch.server.notice.repository.NoticeRepository;
 import com.bidpatch.server.notice.version.domain.NoticeEvidence;
 import com.bidpatch.server.notice.version.domain.NoticeVersion;
 import com.bidpatch.server.notice.version.repository.NoticeVersionRepository;
@@ -44,6 +45,7 @@ class SubmissionStatusServiceTest {
 	private static final Instant EARLIER = Instant.parse("2026-12-17T01:30:00Z");
 
 	private final TrackedNoticeRepository trackedNoticeRepository = mock(TrackedNoticeRepository.class);
+	private final NoticeRepository noticeRepository = mock(NoticeRepository.class);
 	private final NoticeVersionRepository noticeVersionRepository = mock(NoticeVersionRepository.class);
 	private final ChecklistRepository checklistRepository = mock(ChecklistRepository.class);
 	private final SubmissionMarkRepository submissionMarkRepository = mock(SubmissionMarkRepository.class);
@@ -58,6 +60,7 @@ class SubmissionStatusServiceTest {
 	void setUp() {
 		service = new SubmissionStatusService(
 				trackedNoticeRepository,
+				noticeRepository,
 				noticeVersionRepository,
 				checklistRepository,
 				submissionMarkRepository,
@@ -165,6 +168,26 @@ class SubmissionStatusServiceTest {
 		assertThat(response.items().get(1).markedSubmitted()).isFalse();
 		assertThat(response.items().get(1).markSource()).isNull();
 		assertThat(response.items().get(1).markedAt()).isNull();
+	}
+
+	@Test
+	void requireLatestBlocksBothMarkingAndClearingAfterSameRevisionReplacement() {
+		when(trackedNoticeRepository.findByIdAndUserIdAndUntrackedAtIsNullForUpdate(100L, 1L))
+				.thenReturn(Optional.of(tracked));
+		when(noticeRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(notice));
+		when(noticeVersionRepository.findByIdAndNotice_Id(200L, 10L)).thenReturn(Optional.of(version1));
+		when(noticeVersionRepository.findFirstByNotice_IdOrderByVersionNumberDesc(10L))
+				.thenReturn(Optional.of(newVersion(201L, 2, "000")));
+
+		for (boolean submitted : List.of(true, false)) {
+			assertThatThrownBy(() -> service.updateSubmissionStatus(1L, 100L, "PRICE_BID", "200", submitted, true))
+					.isInstanceOfSatisfying(ApplicationException.class, error -> {
+						assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+						assertThat(error.getCode()).isEqualTo("SUBMISSION_CHANGED");
+					});
+		}
+		verify(submissionMarkRepository, never()).save(any());
+		verify(submissionMarkRepository, never()).delete(any());
 	}
 
 	@Test
