@@ -133,57 +133,72 @@ class Cp9ReplayTest extends Cp9Containers {
 		check(number("select count(*) from reviews") == 0);
 		reviews.enqueueReviewForLatest(u1, track);
 		drain(2);
+		String base = "/tracked-notices/" + track;
+		session = login("first");
+		JsonNode initial = get(base + "/review-results").path("result");
+		String v1 = initial.path("noticeVersionId").asString();
+		Map<String, JsonNode> initialItems = reviewedItems(initial, original, "SATISFIED", false);
 		record("MANUAL", "000", "DOCUMENT_REVIEW", Map.of("review", 1, "satisfied", true), Map.of(
 				"review", number("select count(*) from reviews where trigger_source='MANUAL' and status='READY'"),
-				"satisfied", satisfied(original)), "C02");
+				"satisfied", initialItems.keySet().stream().anyMatch(id -> satisfied(initial, id, "000"))), "C02");
 
 		phase = "AUTO";
 		procurement.advance();
 		String outcome = monitor.checkNotice(notice).name();
 		check(outcome.equals("NEW_VERSION_SAVED"));
 		drain(4);
-		String base = "/tracked-notices/" + track;
-		session = login();
+		session = login("first");
 		JsonNode change = get(base + "/changes").path("items").path(0);
 		JsonNode checklist = get(base + "/checklist");
 		String v2 = change.path("toVersionId").asString();
+		check(v1.equals(change.path("fromVersionId").asString()) && !v1.equals(v2));
 		check("READY".equals(change.path("comparisonStatus").asString()));
 		check("READY".equals(checklist.path("status").asString()) && v2.equals(checklist.path("noticeVersionId").asString()));
 		JsonNode previous = get(base + "/review-results").path("result");
 		check(v2.equals(previous.path("noticeVersionId").asString()));
-		String item = reviewedItem(previous, original, "NEEDS_UPDATE");
-		boolean paired = false;
-		for (JsonNode delta : change.path("changes")) {
-			if (delta.path("kind").asString().equals("UPDATED")
-					&& !delta.path("beforeEvidence").isEmpty()
-					&& !delta.path("beforeEvidence").toString().contains("무상")
-					&& delta.path("afterEvidence").toString().contains("무상")) {
-				for (JsonNode linked : delta.path("checklistItemIds").path("after")) {
-					if (item.equals(linked.asString())) paired = true;
-				}
-			}
-		}
+		Map<String, JsonNode> findings = reviewedItems(previous, original, "NEEDS_UPDATE", true);
+		String item = linkedFinding(change, v1, v2, initialItems, findings, previous.path("checklistId").asString());
+		String action = findings.get(item).path("nextAction").asString("").strip();
 		Map<String, Object> observed = new LinkedHashMap<>();
 		observed.put("revision", number("select count(*) from notice_changes where comparison_status='READY'"));
-		observed.put("linked", number("select count(*) from checklist_items where previous_item_id is not null") > 0);
+		observed.put("linked", findings.containsKey(item));
 		observed.put("v2", number("select count(*) from checklists c join notice_versions v on c.notice_version_id=v.id "
 				+ "where c.status='READY' and v.official_revision='001' and v.version_number=2"));
 		observed.put("autoU1", number("select count(*) from reviews r join review_documents d on d.review_id=r.id "
 				+ "join checklists c on c.id=r.checklist_id join notice_versions v on v.id=c.notice_version_id "
 				+ "where r.trigger_source='AUTO_REVISION' and r.status='READY' and v.official_revision='001' "
-				+ "and r.tracked_notice_id=? and d.document_id=?", track, original));
+				+ "and r.tracked_notice_id=? and d.document_id=? and r.id=?", track, original, previous.path("id").asString()));
 		observed.put("reviewsU2", number("select count(*) from reviews where tracked_notice_id<>?", track));
-		observed.put("findings", number("select count(*) from review_items i join reviews r on i.review_id=r.id "
-				+ "where r.trigger_source='AUTO_REVISION' and i.status='NEEDS_UPDATE' and length(i.next_action)>0 "
-				+ "and json_length(i.notice_evidence)>0 and json_length(i.document_evidence)>0") > 0);
-		observed.put("citations", paired);
+		observed.put("findings", !action.isBlank());
+		observed.put("citations", !item.isBlank());
 		observed.put("m1", number("select count(*) from notifications where type='REVISION_READY'"));
+		observed.put("m1U1", revisionPairs(u1, v2));
+		observed.put("m1U2", revisionPairs(u2, v2));
 		observed.put("m2", number("select count(*) from email_outbox where template_code='AUTO_REVIEW_ACTION_REQUIRED' "
 				+ "and status='WAITING_APPROVAL' and user_id=?", u1));
 		observed.put("autoNotifications", number("select count(*) from notifications where "
 				+ "type='AUTO_REVIEW_ACTION_REQUIRED' and user_id=?", u1));
-		record("AUTO", "001", outcome, Map.of("revision", 1, "linked", true, "v2", 1, "autoU1", 1,
-				"reviewsU2", 0, "findings", true, "citations", true, "m1", 2, "m2", 1, "autoNotifications", 1),
+		observed.put("m2U2", number("select count(*) from email_outbox where "
+				+ "template_code='AUTO_REVIEW_ACTION_REQUIRED' and user_id=?", u2));
+		observed.put("autoNotificationsU2", number("select count(*) from notifications where "
+				+ "type='AUTO_REVIEW_ACTION_REQUIRED' and user_id=?", u2));
+		long notification = number("select id from notifications where type='AUTO_REVIEW_ACTION_REQUIRED' "
+				+ "and user_id=? and review_id=? and notice_version_id=?", u1, previous.path("id").asString(), v2);
+		String draftPath = "/notifications/" + notification + "/email";
+		JsonNode draft = get(draftPath);
+		check("WAITING_APPROVAL".equals(draft.path("status").asString()) && draft.path("simulated").asBoolean()
+				&& contains(draft.path("allowedActions"), "APPROVE") && draft.path("reviewId").equals(previous.path("id"))
+				&& draft.path("textBody").asString().contains(action));
+		long revision = draft.path("revision").asLong();
+		String other = login("second");
+		observed.put("previewU2", status(request(draftPath).header("Authorization", "Bearer " + other).GET().build()));
+		observed.put("approveU2", status(approve(draftPath, other, revision)));
+		record("AUTO", "001", outcome, Map.ofEntries(
+				Map.entry("revision", 1), Map.entry("linked", true), Map.entry("v2", 1), Map.entry("autoU1", 1),
+				Map.entry("reviewsU2", 0), Map.entry("findings", true), Map.entry("citations", true),
+				Map.entry("m1", 2), Map.entry("m1U1", 1), Map.entry("m1U2", 1), Map.entry("m2", 1),
+				Map.entry("autoNotifications", 1), Map.entry("m2U2", 0), Map.entry("autoNotificationsU2", 0),
+				Map.entry("previewU2", 404), Map.entry("approveU2", 404)),
 				observed, "C03", "C04");
 		recheck(notice, "S02", "REPEAT", "NO_CHANGE", 0);
 		db.update("update notices set last_content_verified_at=date_sub(utc_timestamp(), interval 8 day) where id=?", notice);
@@ -191,40 +206,93 @@ class Cp9ReplayTest extends Cp9Containers {
 		procurement.outage = true;
 		recheck(notice, "F01", "OUTAGE", "LOOKUP_FAILED", 0);
 		procurement.outage = false;
+		phase = "AUTO";
 		inspect();
 
 		phase = "REPLACEMENT";
 		Long replacement = upload(u1, track, "D", original);
-		session = login();
+		session = login("first");
 		JsonNode pending = get(base + "/review-results");
 		check("NOT_REQUESTED".equals(pending.path("status").asString()));
 		check(previous.path("id").equals(pending.path("history").path(0).path("reviewId")));
 		check(number("select count(*) from analysis_attempts") == 4);
+		JsonNode stale = response(approve(draftPath, session, revision));
+		check("SKIPPED".equals(stale.path("status").asString()) && stale.path("allowedActions").isArray()
+				&& stale.path("allowedActions").isEmpty()
+				&& "REVIEW_NO_LONGER_APPLICABLE".equals(stale.path("reasonCode").asString()));
+		mailWorker.processBatch();
 		reviews.enqueueReviewForLatest(u1, track);
 		drain(5);
-		session = login();
+		session = login("first");
 		JsonNode current = get(base + "/review-results").path("result");
-		boolean sameItem = item.equals(reviewedItem(current, replacement, "SATISFIED"));
+		boolean sameItem = reviewedItems(current, replacement, "SATISFIED", true).containsKey(item);
 		JsonNode historical = get(base + "/review-results?reviewId=" + previous.path("id").asString()).path("result");
 		check(previous.path("items").equals(historical.path("items")));
 		check(!current.path("id").equals(previous.path("id")) && v2.equals(current.path("noticeVersionId").asString()));
-		record("REPLACEMENT", "001", "DOCUMENT_REVIEW", Map.of("satisfied", true, "attempts", 5),
-				Map.of("satisfied", sameItem && satisfied(replacement), "attempts", number("select count(*) from analysis_attempts")), "C05");
+		record("REPLACEMENT", "001", "DOCUMENT_REVIEW",
+				Map.of("satisfied", true, "attempts", 5, "blockedDraft", 1, "reason", "REVIEW_NO_LONGER_APPLICABLE"),
+				Map.of("satisfied", sameItem && satisfied(current, item, "001"),
+						"attempts", number("select count(*) from analysis_attempts"),
+						"blockedDraft", number("select count(*) from email_outbox where notification_id=? "
+								+ "and status='SKIPPED' and approved_at is null and sent_at is null and attempt_count=0", notification),
+						"reason", stale.path("reasonCode").asString()), "C05");
 		inspect();
 	}
 
-	private String reviewedItem(JsonNode result, Long document, String expected) {
-		check(document.toString().equals(result.path("documentIds").path(0).asString()));
-		for (JsonNode item : result.path("items")) {
-			if (!expected.equals(item.path("status").asString()) || !item.path("noticeEvidence").toString().contains("무상")) continue;
-			for (JsonNode evidence : item.path("documentEvidence")) {
-				if (document.toString().equals(evidence.path("documentId").asString())
-						&& evidence.path("excerpt").asString().contains("무상") == expected.equals("SATISFIED")) {
-					return item.path("checklistItemId").asString();
+	private String linkedFinding(JsonNode change, String v1, String v2, Map<String, JsonNode> initial,
+			Map<String, JsonNode> findings, String checklist) {
+		for (JsonNode delta : change.path("changes")) {
+			if (!"UPDATED".equals(delta.path("kind").asString())
+					|| !quotes(delta.path("beforeEvidence"), "noticeVersionId", v1, false)
+					|| !quotes(delta.path("afterEvidence"), "noticeVersionId", v2, true)) continue;
+			JsonNode ids = delta.path("checklistItemIds");
+			for (String before : initial.keySet()) {
+				if (!contains(ids.path("before"), before)) continue;
+				for (String after : findings.keySet()) {
+					if (contains(ids.path("after"), after) && number("select count(*) from checklist_items "
+							+ "where id=? and checklist_id=? and previous_item_id=?", after, checklist, before) == 1) {
+						return after;
+					}
 				}
 			}
 		}
-		throw new AssertionError("검토 항목과 문서 인용 불일치");
+		throw new AssertionError("정정 전후 요건 연결 또는 원문 인용 불일치");
+	}
+
+	private Map<String, JsonNode> reviewedItems(JsonNode result, Long document, String expected, boolean revised) {
+		check(result.path("documentIds").size() == 1 && contains(result.path("documentIds"), document.toString()));
+		String version = result.path("noticeVersionId").asString();
+		Map<String, JsonNode> matches = new LinkedHashMap<>();
+		for (JsonNode item : result.path("items")) {
+			if (expected.equals(item.path("status").asString())
+					&& quotes(item.path("noticeEvidence"), "noticeVersionId", version, revised)
+					&& quotes(item.path("documentEvidence"), "documentId", document.toString(),
+							revised && expected.equals("SATISFIED"))) {
+				check(matches.put(item.path("checklistItemId").asString(), item) == null);
+			}
+		}
+		if (matches.isEmpty()) throw new AssertionError("검토 항목과 문서 인용 불일치");
+		return matches;
+	}
+
+	private boolean quotes(JsonNode evidence, String field, String id, boolean free) {
+		for (JsonNode source : evidence) {
+			String excerpt = source.path("excerpt").asString("").replaceAll("\\s+", "");
+			if (id.equals(source.path(field).asString()) && excerpt.contains("시정")
+					&& (free ? excerpt.contains("무상으로시정") : !excerpt.contains("무상"))) return true;
+		}
+		return false;
+	}
+
+	private boolean contains(JsonNode values, String expected) {
+		for (JsonNode value : values) if (expected.equals(value.asString())) return true;
+		return false;
+	}
+
+	private long revisionPairs(Long user, String version) {
+		return number("select count(*) from notifications n join email_outbox e on e.notification_id=n.id "
+				+ "and e.user_id=n.user_id and e.template_code=n.type and e.tracked_notice_id=n.tracked_notice_id "
+				+ "where n.type='REVISION_READY' and n.user_id=? and n.notice_version_id=?", user, version);
 	}
 
 	private HttpRequest.Builder request(String path) {
@@ -232,8 +300,8 @@ class Cp9ReplayTest extends Cp9Containers {
 				.timeout(Duration.ofSeconds(15));
 	}
 
-	private String login() throws Exception {
-		String payload = json.writeValueAsString(Map.of("email", "first@cp9.example", "password", "Cp9-Replay-Only!"));
+	private String login(String alias) throws Exception {
+		String payload = json.writeValueAsString(Map.of("email", alias + "@cp9.example", "password", "Cp9-Replay-Only!"));
 		HttpRequest request = request("/auth/login").header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(payload)).build();
 		return response(request).path("accessToken").asString();
@@ -243,17 +311,29 @@ class Cp9ReplayTest extends Cp9Containers {
 		return response(request(path).header("Authorization", "Bearer " + session).GET().build());
 	}
 
+	private HttpRequest approve(String path, String token, long revision) {
+		String payload = json.writeValueAsString(Map.of("action", "APPROVE", "revision", revision));
+		return request(path).header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+				.method("PATCH", HttpRequest.BodyPublishers.ofString(payload)).build();
+	}
+
+	private int status(HttpRequest request) throws Exception {
+		return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+	}
+
 	private JsonNode response(HttpRequest request) throws Exception {
 		HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 		check(response.statusCode() == 200);
 		return json.readTree(response.body());
 	}
 
-	private boolean satisfied(Long document) {
+	private boolean satisfied(JsonNode review, String item, String revision) {
 		return number("select count(*) from review_items i join reviews r on r.id=i.review_id "
-				+ "join review_documents d on d.review_id=r.id where r.status='READY' and d.document_id=? "
-				+ "and r.trigger_source='MANUAL' and i.status='SATISFIED' and json_length(i.document_evidence)>0 "
-				+ "and json_length(i.notice_evidence)>0", document) > 0;
+				+ "join checklist_items ci on ci.id=i.checklist_item_id and ci.checklist_id=r.checklist_id "
+				+ "join checklists c on c.id=r.checklist_id join notice_versions v on v.id=c.notice_version_id "
+				+ "where r.status='READY' and r.trigger_source='MANUAL' and i.status='SATISFIED' "
+				+ "and r.id=? and ci.id=? and v.id=? and v.official_revision=?",
+				review.path("id").asString(), item, review.path("noticeVersionId").asString(), revision) == 1;
 	}
 
 	private void inspect() throws Exception {
@@ -292,9 +372,7 @@ class Cp9ReplayTest extends Cp9Containers {
 					String.class);
 			while (cases.size() < ids.size()) {
 				String analysisId = ids.get(cases.size());
-				long attempt = number("select id from analysis_attempts where analysis_id=? and status='SUCCEEDED'", analysisId);
-				cases.add(Map.of("caseId", "C%02d".formatted(cases.size() + 1), "analysisId", analysisId,
-						"springAttemptId", Long.toString(attempt), "executionMode", LIVE ? "real" : "stub"));
+				cases.add(Cp9Case.read(db, cases.size() + 1, analysisId, LIVE));
 				if (LIVE) Files.writeString(PRIVATE.resolve("cases.json"),
 						json.writeValueAsString(Map.of("runId", RUN, "cases", cases)));
 			}

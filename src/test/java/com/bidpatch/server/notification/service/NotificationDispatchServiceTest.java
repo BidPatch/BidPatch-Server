@@ -65,7 +65,7 @@ class NotificationDispatchServiceTest {
 		when(txManager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
 		when(notificationRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 		AutoReviewEmailService drafts = new AutoReviewEmailService(trackedNoticeRepository, versions,
-				checklists, lookup, reviewItemRepository, checklistItemRepository, webLinks);
+				checklists, lookup, reviewItemRepository, checklistItemRepository, webLinks, Optional.empty());
 		service = new NotificationDispatchService(notificationRepository, trackedNoticeRepository, reviewItemRepository,
 				drafts, noticeChangeRepository, emailOutboxService, webLinks, txManager);
 	}
