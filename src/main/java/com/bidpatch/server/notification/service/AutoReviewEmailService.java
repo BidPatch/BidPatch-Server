@@ -41,6 +41,12 @@ public class AutoReviewEmailService {
 	private final ReviewItemRepository reviewItemRepository;
 	private final ChecklistItemRepository checklistItemRepository;
 	private final WebLinks webLinks;
+	private final Optional<ReplayDeadline> replayDeadline;
+
+	@FunctionalInterface
+	public interface ReplayDeadline {
+		Instant forDraft(String noticeNumber, Instant bidDeadline, Instant createdAt);
+	}
 
 	@Transactional(propagation = Propagation.MANDATORY, readOnly = true)
 	public Optional<EmailOutboxRequest> current(Notification notification, Instant now) {
@@ -52,8 +58,15 @@ public class AutoReviewEmailService {
 		NoticeVersion version = noticeVersionRepository
 				.findFirstByNotice_IdOrderByVersionNumberDesc(tracked.getNoticeId()).orElse(null);
 		if (!CurrentReviewLookup.supportsNotification(version)
-				|| !version.getId().equals(notification.getNoticeVersionId())
-				|| (version.getBidDeadlineAt() != null && !version.getBidDeadlineAt().isAfter(now))) {
+				|| !version.getId().equals(notification.getNoticeVersionId())) {
+			return Optional.empty();
+		}
+		Instant expiresAt = version.getBidDeadlineAt();
+		if (expiresAt != null && replayDeadline.isPresent()) {
+			expiresAt = replayDeadline.get().forDraft(
+					version.getNotice().getNoticeNumber(), expiresAt, notification.getCreatedAt());
+		}
+		if (expiresAt != null && !expiresAt.isAfter(now)) {
 			return Optional.empty();
 		}
 		Checklist checklist = checklistRepository.findByNoticeVersion_Id(version.getId()).orElse(null);
@@ -74,7 +87,7 @@ public class AutoReviewEmailService {
 						count(items, ReviewItem.Status.SATISFIED), actionLines(items),
 						webLinks.noticeDetail(tracked.getId(), "checklist")));
 		return Optional.of(EmailOutboxRequest.of(tracked.getUserId(), tracked.getId(), notification.getId(),
-				notification.getType().name(), "email:" + notification.getDedupKey(), rendered, version.getBidDeadlineAt()));
+				notification.getType().name(), "email:" + notification.getDedupKey(), rendered, expiresAt));
 	}
 
 	private static int count(List<ReviewItem> items, ReviewItem.Status status) {

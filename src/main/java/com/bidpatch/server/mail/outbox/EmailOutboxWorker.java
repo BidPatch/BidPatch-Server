@@ -2,6 +2,7 @@ package com.bidpatch.server.mail.outbox;
 
 import com.bidpatch.server.mail.EmailSender;
 import com.bidpatch.server.notification.service.NotificationDeliveryPolicy;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -13,8 +14,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -95,16 +98,8 @@ public class EmailOutboxWorker {
 
 	/** 보낼 차례가 된 메일을 최대 {@value #BATCH_SIZE}건 보내고 처리한 건수를 돌려준다. */
 	public int processBatch() {
-		Instant now = clock.instant();
-		emailOutboxService.expireDrafts(now, BATCH_SIZE);
-		List<Claim> claimed = transactions.execute(status -> {
-			List<Claim> ids = new ArrayList<>();
-			for (EmailOutbox outbox : outboxRepository.lockDue(now, BATCH_SIZE)) {
-				outbox.claim(now, now.plus(LOCK_DURATION));
-				ids.add(new Claim(outbox.getId(), outbox.getAttemptCount()));
-			}
-			return ids;
-		});
+		emailOutboxService.expireDrafts(clock.instant(), BATCH_SIZE);
+		List<Claim> claimed = claimDueWithDeadlockRetry();
 		if (claimed == null) {
 			return 0;
 		}
@@ -112,6 +107,33 @@ public class EmailOutboxWorker {
 			deliver(claim);
 		}
 		return claimed.size();
+	}
+
+	private List<Claim> claimDueWithDeadlockRetry() {
+		try {
+			return claimDue();
+		} catch (CannotAcquireLockException failure) {
+			// MySQL이 교착 상태로 점유 트랜잭션을 롤백한 경우에만 새 트랜잭션에서 한 번 다시 조회한다.
+			// 외부 트랜잭션에 참여 중이거나 발송을 시작한 경우에는 재시도하지 않는다.
+			if (TransactionSynchronizationManager.isActualTransactionActive()
+					|| !(failure.getMostSpecificCause() instanceof SQLException sql)
+					|| sql.getErrorCode() != 1213 || !"40001".equals(sql.getSQLState())) {
+				throw failure;
+			}
+			return claimDue();
+		}
+	}
+
+	private List<Claim> claimDue() {
+		Instant now = clock.instant();
+		return transactions.execute(status -> {
+			List<Claim> ids = new ArrayList<>();
+			for (EmailOutbox outbox : outboxRepository.lockDue(now, BATCH_SIZE)) {
+				outbox.claim(now, now.plus(LOCK_DURATION));
+				ids.add(new Claim(outbox.getId(), outbox.getAttemptCount()));
+			}
+			return ids;
+		});
 	}
 
 	public int cleanup() {

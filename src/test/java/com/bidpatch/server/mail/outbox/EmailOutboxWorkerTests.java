@@ -27,6 +27,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -189,28 +190,40 @@ class EmailOutboxWorkerTests {
 		assertThat(row.getAttemptCount()).isEqualTo(2);
 	}
 
-	@Test
+	@RepeatedTest(5)
 	void concurrentWorkersDoNotSendTheSameMailTwice() throws Exception {
+		List<String> recipients = new ArrayList<>();
 		for (int index = 0; index < 4; index++) {
-			enqueue(user(true, true), "concurrent-" + index);
+			User recipient = user(true, true);
+			recipients.add(recipient.getEmail());
+			enqueue(recipient, "concurrent-" + index);
 		}
-		CountDownLatch inside = new CountDownLatch(1);
+		CountDownLatch start = new CountDownLatch(1);
 		doAnswer(invocation -> {
-			inside.countDown();
 			Thread.sleep(200);
 			return null;
 		}).when(emailSender).send(any());
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
-			Future<Integer> first = pool.submit(worker::processBatch);
-			Future<Integer> second = pool.submit(worker::processBatch);
+			Future<Integer> first = pool.submit(() -> {
+				start.await();
+				return worker.processBatch();
+			});
+			Future<Integer> second = pool.submit(() -> {
+				start.await();
+				return worker.processBatch();
+			});
+			start.countDown();
 			int handled = first.get(30, TimeUnit.SECONDS) + second.get(30, TimeUnit.SECONDS);
 			assertThat(handled).isEqualTo(4);
 		} finally {
 			pool.shutdownNow();
 		}
-		verify(emailSender, times(4)).send(any());
-		assertThat(outboxRepository.findAll()).allMatch(row -> row.getStatus() == EmailOutbox.Status.SENT);
+		ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
+		verify(emailSender, times(4)).send(sent.capture());
+		assertThat(sent.getAllValues()).extracting(EmailMessage::to).containsExactlyInAnyOrderElementsOf(recipients);
+		assertThat(outboxRepository.findAll()).hasSize(4)
+				.allMatch(row -> row.getStatus() == EmailOutbox.Status.SENT && row.getAttemptCount() == 1);
 	}
 
 	@Test

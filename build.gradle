@@ -139,8 +139,10 @@ tasks.named('test') {
 			def marker = new File(folder, 'COMPLETE')
 			marker.text = runId
 			if (live) {
-				int exitCode = new ProcessBuilder(python, '-B', '-m', 'agent.cp9', 'index', '--spring', folder.absolutePath)
-						.directory(agentDir).inheritIO().start().waitFor()
+				def indexProcess = new ProcessBuilder(python, '-B', '-m', 'agent.cp9', 'index', '--spring', folder.absolutePath)
+						.directory(agentDir).inheritIO()
+				indexProcess.environment().keySet().retainAll(['PATH', 'HOME', 'LANG', 'TMPDIR'])
+				int exitCode = indexProcess.start().waitFor()
 				if (exitCode != 0) throw new GradleException('Spring 검증 완료, 실모델 기록 연결 실패. 모델 재실행 없이 index 명령으로 확인하세요.')
 			}
 			logger.lifecycle("CP9 VERIFIED · ${folder}/index.md")
