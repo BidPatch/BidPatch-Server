@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-/** 과거 공고의 모의 보완 메일에만 적용한다. 원본 마감, 발송 시계와 취소 유예는 바꾸지 않는다. */
+/** 과거 공고의 모의 보완 메일에만 적용한다. 원본 마감, 발송 시계는 바꾸지 않는다. */
 @Component
 @Profile("demo & !prod")
 @ConditionalOnProperty(name = "bidpatch.demo.replay-review-mail", havingValue = "true")
@@ -32,13 +32,13 @@ public class DemoReviewMailDeadline implements AutoReviewEmailService.ReplayDead
 	}
 
 	@Override
-	public Instant forDraft(String noticeNumber, Instant bidDeadline, Instant createdAt) {
+	public Instant forDelivery(String noticeNumber, Instant bidDeadline, Instant createdAt) {
 		if (reference == null || sender.isLive() || !targets.contains(noticeNumber)
 				|| bidDeadline.isAfter(createdAt) || !bidDeadline.isAfter(reference)) {
 			return bidDeadline;
 		}
-		// 승인과 발송 때 다시 계산해도 만료 시각이 밀리지 않게 알림 생성 시각을 기준으로 한다.
-		// EmailOutbox는 이 시각과 생성 후 24시간 중 더 이른 시각에 초안을 만료시킨다.
+		// 등록과 발송 때 다시 계산해도 만료 시각이 밀리지 않게 알림 생성 시각을 기준으로 한다.
+		// EmailOutbox는 이 시각과 생성 후 24시간 중 더 이른 시각에 메일을 만료시킨다.
 		return createdAt.plus(Duration.between(reference, bidDeadline));
 	}
 }

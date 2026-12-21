@@ -3,7 +3,9 @@ package com.bidpatch.server.notice.g2b;
 import com.bidpatch.server.analysis.service.AnalysisAttemptWorker;
 import com.bidpatch.server.cp9.Cp9Containers;
 import com.bidpatch.server.cp9.Cp9Report;
+import com.bidpatch.server.mail.EmailMessage;
 import com.bidpatch.server.mail.EmailSender;
+import com.bidpatch.server.mail.outbox.EmailOutbox;
 import com.bidpatch.server.mail.outbox.EmailOutboxWorker;
 import com.bidpatch.server.notice.change.service.NoticeRevisionMonitorService;
 import com.bidpatch.server.submission.document.service.DocumentService;
@@ -30,6 +32,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -174,31 +177,46 @@ class Cp9ReplayTest extends Cp9Containers {
 		observed.put("m1", number("select count(*) from notifications where type='REVISION_READY'"));
 		observed.put("m1U1", revisionPairs(u1, v2));
 		observed.put("m1U2", revisionPairs(u2, v2));
-		observed.put("m2", number("select count(*) from email_outbox where template_code='AUTO_REVIEW_ACTION_REQUIRED' "
-				+ "and status='WAITING_APPROVAL' and user_id=?", u1));
+		observed.put("m2", number("select count(*) from email_outbox where template_code=? "
+				+ "and status='PENDING' and approved_at is null and simulated=true and user_id=?",
+				EmailOutbox.AUTO_REVIEW_TEMPLATE, u1));
 		observed.put("autoNotifications", number("select count(*) from notifications where "
 				+ "type='AUTO_REVIEW_ACTION_REQUIRED' and user_id=?", u1));
 		observed.put("m2U2", number("select count(*) from email_outbox where "
-				+ "template_code='AUTO_REVIEW_ACTION_REQUIRED' and user_id=?", u2));
+				+ "template_code=? and user_id=?", EmailOutbox.AUTO_REVIEW_TEMPLATE, u2));
 		observed.put("autoNotificationsU2", number("select count(*) from notifications where "
 				+ "type='AUTO_REVIEW_ACTION_REQUIRED' and user_id=?", u2));
 		long notification = number("select id from notifications where type='AUTO_REVIEW_ACTION_REQUIRED' "
 				+ "and user_id=? and review_id=? and notice_version_id=?", u1, previous.path("id").asString(), v2);
-		String draftPath = "/notifications/" + notification + "/email";
-		JsonNode draft = get(draftPath);
-		check("WAITING_APPROVAL".equals(draft.path("status").asString()) && draft.path("simulated").asBoolean()
-				&& contains(draft.path("allowedActions"), "APPROVE") && draft.path("reviewId").equals(previous.path("id"))
-				&& draft.path("textBody").asString().contains(action));
-		long revision = draft.path("revision").asLong();
-		String other = login("second");
-		observed.put("previewU2", status(request(draftPath).header("Authorization", "Bearer " + other).GET().build()));
-		observed.put("approveU2", status(approve(draftPath, other, revision)));
+		// The worker runs without opening the notification or asking for a decision.
+		mailWorker.processBatch();
+		ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
+		Mockito.verify(sender, Mockito.times(3)).send(sent.capture());
+		List<String> revisionRecipients = sent.getAllValues().stream()
+				.filter(message -> message.subject().startsWith("[BidPatch] 정정공고"))
+				.map(EmailMessage::to).sorted().toList();
+		observed.put("m1PerTracker", revisionRecipients.equals(List.of("first@cp9.example", "second@cp9.example")));
+		List<EmailMessage> supplements = sent.getAllValues().stream()
+				.filter(message -> message.subject().startsWith("[BidPatch] 정정 후 서류 보완 필요 ")).toList();
+		observed.put("m2Deliveries", supplements.size());
+		check(supplements.size() == 1);
+		EmailMessage supplement = supplements.getFirst();
+		check(supplement.to().equals("first@cp9.example") && supplement.textBody().contains(action)
+				&& supplement.textBody().contains("#/detail?id=" + track + "&tab=checklist"));
+		observed.put("sentM2", number("select count(*) from email_outbox where notification_id=? "
+				+ "and status='SENT' and attempt_count=1 and sent_at is not null and approved_at is null", notification));
+		check(hasNotification(notification));
+		session = login("second");
+		observed.put("visibleToU2", hasNotification(notification));
+		observed.put("reviewAccessU2", status(request(base + "/review-results?reviewId=" + previous.path("id").asString())
+				.header("Authorization", "Bearer " + session).GET().build()));
 		record("AUTO", "001", outcome, Map.ofEntries(
 				Map.entry("revision", 1), Map.entry("linked", true), Map.entry("v2", 1), Map.entry("autoU1", 1),
 				Map.entry("reviewsU2", 0), Map.entry("findings", true), Map.entry("citations", true),
 				Map.entry("m1", 2), Map.entry("m1U1", 1), Map.entry("m1U2", 1), Map.entry("m2", 1),
 				Map.entry("autoNotifications", 1), Map.entry("m2U2", 0), Map.entry("autoNotificationsU2", 0),
-				Map.entry("previewU2", 404), Map.entry("approveU2", 404)),
+				Map.entry("m1PerTracker", true), Map.entry("m2Deliveries", 1), Map.entry("sentM2", 1),
+				Map.entry("visibleToU2", false), Map.entry("reviewAccessU2", 404)),
 				observed, "C03", "C04");
 		recheck(notice, "S02", "REPEAT", "NO_CHANGE", 0);
 		db.update("update notices set last_content_verified_at=date_sub(utc_timestamp(), interval 8 day) where id=?", notice);
@@ -216,11 +234,6 @@ class Cp9ReplayTest extends Cp9Containers {
 		check("NOT_REQUESTED".equals(pending.path("status").asString()));
 		check(previous.path("id").equals(pending.path("history").path(0).path("reviewId")));
 		check(number("select count(*) from analysis_attempts") == 4);
-		JsonNode stale = response(approve(draftPath, session, revision));
-		check("SKIPPED".equals(stale.path("status").asString()) && stale.path("allowedActions").isArray()
-				&& stale.path("allowedActions").isEmpty()
-				&& "REVIEW_NO_LONGER_APPLICABLE".equals(stale.path("reasonCode").asString()));
-		mailWorker.processBatch();
 		reviews.enqueueReviewForLatest(u1, track);
 		drain(5);
 		session = login("first");
@@ -229,13 +242,13 @@ class Cp9ReplayTest extends Cp9Containers {
 		JsonNode historical = get(base + "/review-results?reviewId=" + previous.path("id").asString()).path("result");
 		check(previous.path("items").equals(historical.path("items")));
 		check(!current.path("id").equals(previous.path("id")) && v2.equals(current.path("noticeVersionId").asString()));
+		mailWorker.processBatch();
 		record("REPLACEMENT", "001", "DOCUMENT_REVIEW",
-				Map.of("satisfied", true, "attempts", 5, "blockedDraft", 1, "reason", "REVIEW_NO_LONGER_APPLICABLE"),
+				Map.of("satisfied", true, "attempts", 5, "totalM2", 1, "totalMailCalls", 3),
 				Map.of("satisfied", sameItem && satisfied(current, item, "001"),
 						"attempts", number("select count(*) from analysis_attempts"),
-						"blockedDraft", number("select count(*) from email_outbox where notification_id=? "
-								+ "and status='SKIPPED' and approved_at is null and sent_at is null and attempt_count=0", notification),
-						"reason", stale.path("reasonCode").asString()), "C05");
+						"totalM2", number("select count(*) from email_outbox where template_code=?",
+								EmailOutbox.AUTO_REVIEW_TEMPLATE), "totalMailCalls", mailCalls()), "C05");
 		inspect();
 	}
 
@@ -311,10 +324,19 @@ class Cp9ReplayTest extends Cp9Containers {
 		return response(request(path).header("Authorization", "Bearer " + session).GET().build());
 	}
 
-	private HttpRequest approve(String path, String token, long revision) {
-		String payload = json.writeValueAsString(Map.of("action", "APPROVE", "revision", revision));
-		return request(path).header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
-				.method("PATCH", HttpRequest.BodyPublishers.ofString(payload)).build();
+	private boolean hasNotification(long notificationId) throws Exception {
+		JsonNode items = get("/notifications").path("items");
+		check(items.isArray() && !items.isEmpty());
+		for (JsonNode item : items) {
+			check(!item.has("emailStatus"));
+			if (Long.toString(notificationId).equals(item.path("id").asString())) return true;
+		}
+		return false;
+	}
+
+	private long mailCalls() {
+		return Mockito.mockingDetails(sender).getInvocations().stream()
+				.filter(invocation -> invocation.getMethod().getName().equals("send")).count();
 	}
 
 	private int status(HttpRequest request) throws Exception {
@@ -393,6 +415,7 @@ class Cp9ReplayTest extends Cp9Containers {
 				"changes", "notice_changes", "reviews", "reviews", "notifications", "notifications", "mailRows", "email_outbox");
 		Map<String, Long> before = new LinkedHashMap<>();
 		tables.forEach((key, table) -> before.put(key, number("select count(*) from " + table)));
+		long previousCalls = mailCalls();
 		int files = procurement.downloads.get();
 		String reason = monitor.checkNotice(id).name();
 		tables.forEach((key, table) -> {
@@ -401,8 +424,7 @@ class Cp9ReplayTest extends Cp9Containers {
 		});
 		actual.put("downloads", procurement.downloads.get() - files);
 		actual.put("reason", reason);
-		actual.put("senderCalls", Mockito.mockingDetails(sender).getInvocations().stream()
-				.filter(invocation -> invocation.getMethod().getName().equals("send")).count());
+		actual.put("senderCalls", mailCalls() - previousCalls);
 		wanted.put("senderCalls", 0);
 		wanted.put("reason", expected);
 		wanted.put("downloads", downloads);

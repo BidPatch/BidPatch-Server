@@ -141,8 +141,8 @@ public class UserService {
 				.orElseThrow(() -> new ApplicationException(ErrorCode.AUTH_REQUIRED));
 		user.updateEmailNotifications(request.emailNotificationsEnabled());
 		if (!request.emailNotificationsEnabled()) {
-			// 다시 켜도 이전 초안이나 기존 승인이 부활하지 않게 같은 트랜잭션에서 종료한다.
-			emailOutboxRepository.revokePendingDrafts(userId, clock.instant());
+			// 다시 켜도 대기 중이던 보완 메일을 보내지 않도록 설정 변경과 함께 종료한다.
+			emailOutboxRepository.skipPendingAutoReviewEmails(userId, clock.instant());
 		}
 		return UserSummary.from(user);
 	}

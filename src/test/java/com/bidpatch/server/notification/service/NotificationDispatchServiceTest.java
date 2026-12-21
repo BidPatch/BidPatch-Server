@@ -164,6 +164,8 @@ class NotificationDispatchServiceTest {
 		assertThat(first.dedupKey()).isEqualTo("email:revision-ready:10:701");
 		assertThat(first.subject()).isEqualTo("[BidPatch] 정정공고(001) 반영 · 네트워크 유지관리");
 		assertThat(first.textBody()).contains("다시 검토하고 있어요", "https://app.bidpatch.test/#/detail?id=101&tab=changes");
+		assertThat(first.textBody()).contains("메일로 알려드릴게요").doesNotContain("초안", "승인");
+		assertThat(first.htmlBody()).contains("메일로 알려드릴게요").doesNotContain("초안", "승인");
 		assertThat(requests.getAllValues().get(1).textBody()).doesNotContain("다시 검토하고 있어요");
 
 		Review review = Review.queued(101L, 501L, "h".repeat(64), Review.TriggerSource.AUTO_REVISION, NOW);
@@ -193,7 +195,7 @@ class NotificationDispatchServiceTest {
 		verify(emailOutboxService, times(3)).enqueue(requests.capture(), any());
 		EmailOutboxRequest action = requests.getAllValues().get(requests.getAllValues().size() - 1);
 		assertThat(action.expiresAt()).isEqualTo(NOW.plusSeconds(3600));
-		assertThat(action.templateCode()).isEqualTo("AUTO_REVIEW_ACTION_REQUIRED");
+		assertThat(action.templateCode()).isEqualTo("AUTO_REVIEW_ACTION_REQUIRED_V2");
 		assertThat(action.dedupKey()).isEqualTo("email:review-ready:10:901");
 		assertThat(action.textBody()).contains("[미확인] 제출 요건", "다음 조치: 서약서 제출", "&tab=checklist");
 	}

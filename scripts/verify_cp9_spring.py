@@ -17,25 +17,35 @@ from contextlib import contextmanager
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 REPLAYS = BUILD / "reports/cp9"
+AUTO_MAIL_CASES = {
+    "AUTO_SENT": {"approvalRequests": 0, "m2": 1, "senderCalls": 1, "status": "SENT"},
+    "OPT_OUT": {"senderCalls": 0, "reason": "NOTIFICATIONS_DISABLED"},
+    "STALE_REVIEW": {"senderCalls": 0, "reason": "REVIEW_NO_LONGER_APPLICABLE"},
+    "DEDUPLICATED": {"notifications": 1, "m2": 1, "senderCalls": 1},
+}
 REQUIRED = {
     "S01": ["V1", "MANUAL", "AUTO", "REPLACEMENT"], "S02": ["REPEAT"],
     "S03": ["DOWNLOAD"], "F01": ["OUTAGE"], "S06": ["SATISFIED", "NEEDS_CONFIRMATION"],
-    "S07": [*'ABCDE', "REPLACED"], "S08": ["APPROVE", "REJECT", "CANCEL", "CONFLICT"],
+    "S07": [*'ABCDE', "REPLACED"], "S08": list(AUTO_MAIL_CASES),
 }
-SUITES = {"DeadlineReminderServiceTests", "EmailDecisionIntegrationTests"}
-REGRESSION = SUITES | {"EmailApprovalTests", "EmailOutboxWorkerTests", "NotificationApiTests",
+SUITES = {"DeadlineReminderServiceTests", "AutoReviewEmailIntegrationTests"}
+REGRESSION = SUITES | {"AutoReviewEmailTests", "EmailOutboxWorkerTests", "NotificationApiTests",
                        "SubmissionStatusApiTests", "AgentReadViewsTests", "SchedulingConfigTest",
                        "EmailOutboxUpgradeTests", "NoticeHourlyCheckIntegrationTests", "NotificationDispatchServiceTest"}
 CRITICAL_TESTS = {
     "NoticeHourlyCheckIntegrationTests": {"checksSharedTargetOnceAndStopsWhenTheLastTrackerLeaves"},
-    "EmailOutboxUpgradeTests": {"upgradesPopulatedLegacyQueueAndRestartsWithoutReplayingUnapprovedMail"},
+    "EmailOutboxUpgradeTests": {"upgradesPopulatedLegacyQueueAndRestartsWithoutReplayingLegacyMail"},
     "NotificationDispatchServiceTest": {"keepsInAppNotificationWhenQueueingMailFails"},
-    "EmailDecisionIntegrationTests": {
+    "AutoReviewEmailIntegrationTests": {
         "outboxConstraintFailureKeepsOneInAppNotificationEvenAfterRedelivery",
-        "concurrentApproveAndRejectHaveExactlyOneWinner",
-        "workerSkipsRowWhileCancellationOwnsItsLock",
-        "sendingAndSentCannotBeCancelledEvenFromAStaleTab",
+        "sendsImmediatelyWithoutApproval",
+        "optOutAndBackInDoesNotRevivePendingMail",
+        "replacementBeforeClaimSkipsStaleReview",
+        "repeatedEventAndConcurrentWorkersSendOnlyOnce",
+        "workerSkipsRowWhileOptOutOwnsItsLock",
+        "optOutDoesNotRecallMailAlreadyHandedToSender",
     },
+    "NotificationApiTests": {"sendsRevisionAndAutoReviewWithoutExposingMailOrAcceptingDecisions"},
 }
 
 
@@ -60,7 +70,8 @@ def report(directory):
     require((directory / "COMPLETE").read_text().strip() == key and (directory / "index.md").is_file(),
             "실행 완료 표시 또는 색인이 없습니다.")
     summary = json.loads((directory / "summary.json").read_bytes())
-    require(summary["runId"] == key and summary["mode"] == "spring-fixture"
+    require(type(summary.get("schemaVersion")) is int and summary["schemaVersion"] == 2
+            and summary["runId"] == key and summary["mode"] == "spring-fixture"
             and summary["smtp"] == "stub" and summary["noticeSource"] == "synthetic-000-001"
             and summary["PASS"] == summary["events"] == 19 and not summary["FAIL"] and not summary["INCOMPLETE"],
             "Spring 모의 실행 요약 불일치")
@@ -69,24 +80,18 @@ def report(directory):
         event = json.loads(line)
         case = (event["scenarioId"], event["variant"])
         expected, actual = event["expected"], event["observed"]
-        require(event["runId"] == key and event["mode"] == "spring-fixture"
+        require(type(event.get("schemaVersion")) is int and event["schemaVersion"] == 2
+                and event["runId"] == key and event["mode"] == "spring-fixture"
                 and event["actor"] == "SPRING" and event["agentCases"] == [] and event["reason"]
                 and event["result"] == "PASS" and event["eventId"] and event["eventId"] not in seen
                 and event["at"] and case not in results
                 and expected and all(v is not None and json.dumps(actual.get(k)) == json.dumps(v)
                                      for k, v in expected.items()), f"사건 누락·중복 또는 관측 불일치 {case}")
         seen.add(event["eventId"])
-        if case == ("S08", "CONFLICT"):
-            require(actual.pop("status") in ("PENDING", "REJECTED") and actual.get("revision") == 1
-                    and actual.get("accepted") == actual.get("conflicts") == 1 and actual.get("senderCalls") == 0,
-                    "경합 결과 오류")
-        elif case[0] == "S08":
-            # Compare the decision history, leaving out wall-clock timestamps.
-            marks = {"APPROVE": {"approvedAt"}, "REJECT": {"rejectedAt"},
-                     "CANCEL": {"approvedAt", "cancelledAt"}}[case[1]]
-            for field in ("approvedAt", "rejectedAt", "cancelledAt"):
-                require((actual[field] is not None) == (field in marks), f"결정 시각 불일치 {case}")
-                actual[field] = actual[field] is not None
+        if case[0] == "S08":
+            required = AUTO_MAIL_CASES[case[1]]
+            require(all(json.dumps(expected.get(k)) == json.dumps(v) for k, v in required.items()),
+                    f"자동 보완 메일 필수 관측 누락 {case}")
         results[case] = {k: v for k, v in event.items() if k not in ("at", "runId", "eventId")}
     require(set(results) == {(s, v) for s, variants in REQUIRED.items() for v in variants}, "19개 필수 사건 불일치")
     return results

@@ -4,7 +4,6 @@ import com.bidpatch.server.notification.domain.Notification;
 import com.bidpatch.server.notification.domain.NotificationType;
 import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.user.domain.User;
-import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -23,7 +22,6 @@ import jakarta.persistence.Version;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -32,7 +30,7 @@ import org.hibernate.annotations.ColumnDefault;
 
 /**
  * 인앱 알림과 같은 트랜잭션에서 만들고 {@link EmailOutboxWorker}가 보내는 메일 한 통.
- * 보완 메일은 사용자가 검토한 내용과 발송 직전의 근거가 모두 유효해야 한다.
+ * 보완 메일은 발송 직전에도 현재 서류와 검토 결과가 일치해야 한다.
  */
 @Entity
 @Table(name = "email_outbox", uniqueConstraints = {
@@ -52,17 +50,10 @@ public class EmailOutbox {
 		PENDING, SENDING, SENT, FAILED, SKIPPED, WAITING_APPROVAL, REJECTED, CANCELLED
 	}
 
-	public enum Action {
-		APPROVE, REJECT, CANCEL;
-
-		// 숫자 0 등을 열거형 순서로 해석해 승인 처리하지 않는다.
-		@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-		public static Action parse(String action) {
-			return valueOf(action);
-		}
-	}
-
-	public static final Duration CANCELLATION_WINDOW = Duration.ofSeconds(30);
+	// 기존 상태와 시각 컬럼은 과거 발송 기록을 읽기 위해 유지한다.
+	static final String LEGACY_REVIEW_TEMPLATE = "AUTO_REVIEW_ACTION_REQUIRED";
+	public static final String AUTO_REVIEW_TEMPLATE = "AUTO_REVIEW_ACTION_REQUIRED_V2";
+	public static final Duration AUTO_REVIEW_TTL = Duration.ofHours(24);
 
 	@Version
 	@ColumnDefault("0")
@@ -181,86 +172,44 @@ public class EmailOutbox {
 		this.htmlBody = htmlBody;
 		this.simulated = simulated;
 		this.expiresAt = expiresAt == null ? null : micros(expiresAt);
-		if (requiresApproval()) {
-			Instant limit = created.plus(Duration.ofHours(24));
+		if (LEGACY_REVIEW_TEMPLATE.equals(templateCode)) {
+			throw new IllegalArgumentException("이전 보완 메일 코드로는 새 메일을 만들 수 없습니다.");
+		}
+		if (isAutoReviewMail()) {
+			Instant limit = created.plus(AUTO_REVIEW_TTL);
 			if (this.expiresAt == null || this.expiresAt.isAfter(limit)) {
 				this.expiresAt = limit;
 			}
-			this.status = Status.WAITING_APPROVAL;
-		} else {
-			this.status = Status.PENDING;
 		}
+		this.status = Status.PENDING;
 		this.attemptCount = 0;
 		this.nextAttemptAt = created;
 		this.createdAt = created;
 		this.updatedAt = created;
 	}
 
-	public boolean requiresApproval() {
-		return NotificationType.AUTO_REVIEW_ACTION_REQUIRED.name().equals(templateCode);
+	public boolean isAutoReviewMail() {
+		return AUTO_REVIEW_TEMPLATE.equals(templateCode);
 	}
 
-	public Instant cancelUntil() {
-		if (status != Status.PENDING || approvedAt == null || attemptCount != 0) {
-			return null;
+	/** 인앱 유형은 그대로 두고 자동 발송이 가능한 메일 코드만 연결한다. */
+	public NotificationType notificationType() {
+		if (isAutoReviewMail()) {
+			return NotificationType.AUTO_REVIEW_ACTION_REQUIRED;
 		}
-		return nextAttemptAt;
-	}
-
-	public List<Action> allowedActions(Instant now) {
-		if (!requiresApproval()) {
-			return List.of();
+		if (NotificationType.REVISION_READY.name().equals(templateCode)) {
+			return NotificationType.REVISION_READY;
 		}
-		if (status == Status.WAITING_APPROVAL && approvedAt == null && attemptCount == 0
-				&& expiresAt != null && expiresAt.isAfter(now)) {
-			return List.of(Action.APPROVE, Action.REJECT);
+		if (NotificationType.DEADLINE_APPROACHING.name().equals(templateCode)) {
+			return NotificationType.DEADLINE_APPROACHING;
 		}
-		if (cancelUntil() != null && now.isBefore(cancelUntil())) {
-			return List.of(Action.CANCEL);
-		}
-		return List.of();
-	}
-
-	public boolean repeatsDecision(Action action, long expectedRevision) {
-		if (revision != expectedRevision + 1) {
-			return false;
-		}
-		return switch (action) {
-			case APPROVE -> status == Status.PENDING && approvedAt != null && attemptCount == 0;
-			case REJECT -> status == Status.REJECTED;
-			case CANCEL -> status == Status.CANCELLED;
-		};
-	}
-
-	/** 행 잠금 후 호출한다. 같은 초안을 한 번만 변경하며 revision은 flush에서 증가한다. */
-	public boolean decide(Action action, long expectedRevision, Instant now) {
-		if (revision != expectedRevision || !allowedActions(now).contains(action)) {
-			return false;
-		}
-		Instant decided = micros(now);
-		switch (action) {
-			case APPROVE -> {
-				status = Status.PENDING;
-				approvedAt = decided;
-				nextAttemptAt = decided.plus(CANCELLATION_WINDOW);
-			}
-			case REJECT -> {
-				status = Status.REJECTED;
-				rejectedAt = decided;
-			}
-			case CANCEL -> {
-				status = Status.CANCELLED;
-				cancelledAt = decided;
-			}
-		}
-		updatedAt = decided;
-		return true;
+		return null;
 	}
 
 	void claim(Instant now, Instant lockUntil) {
 		boolean due = status == Status.PENDING && !nextAttemptAt.isAfter(now);
 		boolean abandoned = status == Status.SENDING && lockedUntil != null && lockedUntil.isBefore(now);
-		if ((!due && !abandoned) || (requiresApproval() && approvedAt == null)) {
+		if ((!due && !abandoned) || LEGACY_REVIEW_TEMPLATE.equals(templateCode)) {
 			throw new IllegalStateException("발송할 수 없는 메일입니다.");
 		}
 		this.status = Status.SENDING;

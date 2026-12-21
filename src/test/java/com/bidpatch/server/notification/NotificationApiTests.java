@@ -1,6 +1,8 @@
 package com.bidpatch.server.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -38,6 +40,7 @@ import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -221,6 +224,7 @@ class NotificationApiTests {
 			JsonNode page1 = json.readTree(page1Response.body());
 			assertThat(page1.path("unreadCount").asLong()).isEqualTo(3L);
 			assertThat(page1.path("items")).hasSize(2);
+			assertThat(page1Response.body()).doesNotContain("emailStatus");
 			assertThat(page1.path("items").get(0).path("id").asString()).isEqualTo(latestId);
 			assertThat(page1.path("items").get(0).path("type").asString()).isEqualTo("AUTO_REVIEW_ACTION_REQUIRED");
 			assertThat(page1.path("items").get(0).path("targetTab").asString()).isEqualTo("CHECKLIST");
@@ -252,6 +256,7 @@ class NotificationApiTests {
 			assertThat(firstRead.statusCode()).isEqualTo(200);
 			JsonNode firstReadJson = json.readTree(firstRead.body());
 			assertThat(firstReadJson.path("read").asBoolean()).isTrue();
+			assertThat(firstReadJson.has("emailStatus")).isFalse();
 			String firstReadAt = firstReadJson.path("readAt").asString();
 			assertThat(firstReadAt).isNotBlank();
 
@@ -296,7 +301,7 @@ class NotificationApiTests {
 	}
 
 	@Test
-	void sendsRevisionButRequiresOwnerDecisionForAutoReview() throws Exception {
+	void sendsRevisionAndAutoReviewWithoutExposingMailOrAcceptingDecisions() throws Exception {
 		List<Long> userIds = new ArrayList<>();
 		List<Long> noticeIds = new ArrayList<>();
 		try {
@@ -360,55 +365,79 @@ class NotificationApiTests {
 			List<String> queued = jdbc.queryForList(
 					"select template_code from email_outbox where user_id in (?, ?, ?) order by id",
 					String.class, subscriber.getId(), unverified.getId(), optedOut.getId());
-			assertThat(queued).containsExactly("REVISION_READY", "AUTO_REVIEW_ACTION_REQUIRED");
+			assertThat(queued).containsExactly("REVISION_READY", "AUTO_REVIEW_ACTION_REQUIRED_V2");
 			assertThat(jdbc.queryForObject("select count(*) from notifications where user_id in (?, ?)",
 					Integer.class, unverified.getId(), optedOut.getId())).isEqualTo(2);
 
-			emailOutboxWorker.processBatch();
-			ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
-			verify(emailSender, times(1)).send(sent.capture());
-			EmailMessage revisionMail = sent.getAllValues().get(0);
-			assertThat(revisionMail.to()).isEqualTo(subscriber.getEmail());
-			assertThat(revisionMail.subject()).isEqualTo("[BidPatch] 정정공고(001) 반영 · 공공 <클라우드> 운영 용역");
-			assertThat(revisionMail.textBody()).contains("R26BK-MAIL-" + suffix, "[첨부 변경] 보안서약서 추가",
-					"다시 검토하고 있어요",
-					"https://app.bidpatch.test/#/detail?id=" + subscribed.getId() + "&tab=changes");
-			assertThat(revisionMail.htmlBody()).contains("공공 &lt;클라우드&gt; 운영 용역").doesNotContain("<클라우드>");
 			String ownerToken = login(subscriber.getEmail(), "Password123!");
 			String otherToken = login(unverified.getEmail(), "Password123!");
-			JsonNode page = json.readTree(get("/notifications", ownerToken).body()).path("items");
+			HttpResponse<String> list = get("/notifications", ownerToken);
+			assertThat(list.statusCode()).isEqualTo(200);
+			assertThat(list.body()).doesNotContain("emailStatus", "textBody", "htmlBody", "allowedActions");
+			JsonNode page = json.readTree(list.body()).path("items");
+			assertThat(page).hasSize(2);
 			JsonNode review = page.get(0);
-			assertThat(review.path("emailStatus").asString()).isEqualTo("WAITING_APPROVAL");
-			assertThat(review.has("textBody")).isFalse();
-			assertThat(page.get(1).path("emailStatus").isNull()).isTrue();
-			String url = "/notifications/" + review.path("id").asString() + "/email";
-			assertThat(get("/notifications/" + page.get(1).path("id").asString() + "/email", ownerToken)
-					.statusCode()).isEqualTo(404);
-			assertThat(get(url, otherToken).statusCode()).isEqualTo(404);
-			String approve = "{\"action\":\"APPROVE\",\"revision\":0}";
-			assertThat(decide(url, otherToken, approve).statusCode()).isEqualTo(404);
-			assertThat(decide(url, ownerToken, "{\"action\":\"APPROVE\"}").statusCode()).isEqualTo(400);
-			assertThat(decide(url, ownerToken, "{\"action\":0,\"revision\":0}").statusCode()).isEqualTo(400);
-			HttpResponse<String> preview = get(url, ownerToken);
-			assertThat(preview.statusCode()).isEqualTo(200);
-			assertThat(preview.headers().firstValue("Cache-Control")).contains("no-store");
-			assertThat(preview.body()).doesNotContain(subscriber.getEmail(), "htmlBody");
-			JsonNode actionMail = json.readTree(preview.body());
-			assertThat(actionMail.path("subject").asString()).startsWith("[BidPatch] 정정 후 서류 보완 필요 1건");
-			assertThat(actionMail.path("textBody").asString()).contains("[미확인] 보안서약서",
-					"다음 조치: 보안서약서를 올려 주세요", "&tab=checklist");
-			assertThat(actionMail.path("simulated").asBoolean()).isTrue();
-			assertThat(actionMail.path("officialRevision").asString()).isEqualTo("001");
-			assertThat(actionMail.path("revision").asLong()).isZero();
-			assertThat(actionMail.path("allowedActions")).hasSize(2);
-			assertThat(json.readTree(decide(url, ownerToken, approve).body()).path("status").asString())
-					.isEqualTo("PENDING");
-			assertThat(decide(url, ownerToken, approve).statusCode()).isEqualTo(200);
-			assertThat(decide(url, ownerToken, "{\"action\":\"REJECT\",\"revision\":0}").statusCode()).isEqualTo(409);
-			assertThat(json.readTree(decide(url, ownerToken, "{\"action\":\"CANCEL\",\"revision\":1}").body())
-					.path("status").asString()).isEqualTo("CANCELLED");
+			assertThat(review.path("type").asString()).isEqualTo("AUTO_REVIEW_ACTION_REQUIRED");
+			assertThat(review.path("reviewId").asString()).isEqualTo(autoReview.getId().toString());
+			assertThat(review.path("targetTab").asString()).isEqualTo("CHECKLIST");
+			assertThat(json.readTree(get("/notifications", otherToken).body()).path("items")).hasSize(1);
+
+			// 이전 탭에서 보낸 유효한 요청도 메일 내용을 조회하거나 대기열을 변경할 수 없다.
+			String path = "/notifications/" + review.path("id").asString();
+			String url = path + "/email";
+			String query = "select * from email_outbox where user_id = ? order by id";
+			List<Map<String, Object>> beforeRequests = jdbc.queryForList(query, subscriber.getId());
+			assertThat(beforeRequests).hasSize(2).allSatisfy(row -> {
+				assertThat(row.get("status")).isEqualTo("PENDING");
+				assertThat(row.get("attempt_count")).isEqualTo(0);
+				assertThat(row.get("approved_at")).isNull();
+			});
+			for (String token : List.of(ownerToken, otherToken)) {
+				HttpResponse<String> response = get(url, token);
+				assertThat(response.statusCode()).isEqualTo(404);
+				assertThat(response.body()).doesNotContain("textBody", "보안서약서", subscriber.getEmail());
+				for (String action : List.of("APPROVE", "REJECT", "CANCEL")) {
+					String payload = "{\"action\":\"" + action + "\",\"revision\":0}";
+					assertThat(patchJson(url, token, payload).statusCode()).isIn(404, 405);
+				}
+			}
+			HttpResponse<String> read = patch(path + "/read", ownerToken);
+			assertThat(read.statusCode()).isEqualTo(200);
+			assertThat(read.body()).doesNotContain("emailStatus");
+			JsonNode result = json.readTree(read.body());
+			assertThat(result.path("read").asBoolean()).isTrue();
+			assertThat(result.path("id")).isEqualTo(review.path("id"));
+			assertThat(result.path("targetTab").asString()).isEqualTo("CHECKLIST");
+			assertThat(jdbc.queryForList(query, subscriber.getId())).isEqualTo(beforeRequests);
+			verify(emailSender, never()).send(any());
+
+			emailOutboxWorker.processBatch();
 			assertThat(emailOutboxWorker.processBatch()).isZero();
-			verify(emailSender, times(1)).send(sent.capture());
+			ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
+			verify(emailSender, times(2)).send(sent.capture());
+			assertThat(sent.getAllValues()).extracting(EmailMessage::to).containsOnly(subscriber.getEmail());
+			EmailMessage revisionMail = sent.getAllValues().stream()
+					.filter(message -> message.subject().startsWith("[BidPatch] 정정공고")).findFirst().orElseThrow();
+			assertThat(revisionMail.subject()).isEqualTo("[BidPatch] 정정공고(001) 반영 · 공공 <클라우드> 운영 용역");
+			String guidance = "등록한 서류를 다시 검토하고 있어요. 보완할 항목이 있으면 메일로 알려드릴게요.";
+			assertThat(revisionMail.textBody()).contains("R26BK-MAIL-" + suffix, "[첨부 변경] 보안서약서 추가", guidance,
+					"https://app.bidpatch.test/#/detail?id=" + subscribed.getId() + "&tab=changes")
+					.doesNotContain("초안", "승인");
+			assertThat(revisionMail.htmlBody()).contains("공공 &lt;클라우드&gt; 운영 용역", guidance)
+					.doesNotContain("<클라우드>", "초안", "승인");
+			EmailMessage actionMail = sent.getAllValues().stream()
+					.filter(message -> message.subject().startsWith("[BidPatch] 정정 후 서류 보완 필요 1건"))
+					.findFirst().orElseThrow();
+			assertThat(actionMail.textBody()).contains("[미확인] 보안서약서", "다음 조치: 보안서약서를 올려 주세요",
+					"https://app.bidpatch.test/#/detail?id=" + subscribed.getId() + "&tab=checklist");
+			assertThat(actionMail.htmlBody()).contains("공공 &lt;클라우드&gt; 운영 용역",
+					"https://app.bidpatch.test/#/detail?id=" + subscribed.getId() + "&amp;tab=checklist")
+					.doesNotContain("<클라우드>", "승인", "거절", "/email");
+			assertThat(jdbc.queryForList(query, subscriber.getId())).hasSize(2).allSatisfy(row -> {
+				assertThat(row.get("status")).isEqualTo("SENT");
+				assertThat(row.get("attempt_count")).isEqualTo(1);
+				assertThat(row.get("approved_at")).isNull();
+			});
 		} finally {
 			cleanup(userIds, noticeIds);
 		}
@@ -447,7 +476,7 @@ class NotificationApiTests {
 		return http.send(request, HttpResponse.BodyHandlers.ofString());
 	}
 
-	private HttpResponse<String> decide(String path, String token, String payload) throws Exception {
+	private HttpResponse<String> patchJson(String path, String token, String payload) throws Exception {
 		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1" + path))
 				.header("Content-Type", "application/json")
 				.header("Authorization", "Bearer " + token)

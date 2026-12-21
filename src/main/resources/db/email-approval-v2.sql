@@ -15,5 +15,5 @@ SELECT status, attempt_count, COUNT(*) AS rows_to_inspect
 --   ADD COLUMN simulated BIT(1) NULL,
 --   ADD COLUMN revision BIGINT NOT NULL DEFAULT 0;
 
--- 과거 M2 미승인 행에는 승인 시각을 채우지 않는다. 워커는 재점유하지 않고 MISSING_APPROVAL로 종료한다.
+-- 승인 시각을 채우지 않는다. 자동 발송 전환 시 auto-review-mail-v2.sql로 별도 점검한다.
 -- 기존 전송 시도 건은 SMTP 결과를 별도로 확인한다. 권한·제약 문제로 기동 실패 시 발송을 정지한 채 확인한다.

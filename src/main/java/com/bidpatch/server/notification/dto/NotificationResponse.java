@@ -1,6 +1,5 @@
 package com.bidpatch.server.notification.dto;
 
-import com.bidpatch.server.mail.outbox.EmailOutbox;
 import com.bidpatch.server.notification.domain.Notification;
 import com.bidpatch.server.notification.domain.NotificationTargetTab;
 import com.bidpatch.server.notification.domain.NotificationType;
@@ -18,11 +17,10 @@ public record NotificationResponse(
 		NotificationTargetTab targetTab,
 		boolean read,
 		Instant readAt,
-		Instant createdAt,
-		EmailOutbox.Status emailStatus
+		Instant createdAt
 ) {
 
-	public static NotificationResponse from(Notification notification, EmailOutbox.Status emailStatus) {
+	public static NotificationResponse from(Notification notification) {
 		return new NotificationResponse(
 				String.valueOf(notification.getId()),
 				notification.getType(),
@@ -35,8 +33,7 @@ public record NotificationResponse(
 				notification.getTargetTab(),
 				notification.isRead(),
 				notification.getReadAt(),
-				notification.getCreatedAt(),
-				emailStatus
+				notification.getCreatedAt()
 		);
 	}
 }
