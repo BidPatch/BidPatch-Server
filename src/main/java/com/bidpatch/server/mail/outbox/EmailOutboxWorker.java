@@ -36,7 +36,6 @@ public class EmailOutboxWorker {
 			Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15), Duration.ofHours(1));
 
 	private final EmailOutboxRepository outboxRepository;
-	private final EmailOutboxService emailOutboxService;
 	private final NotificationDeliveryPolicy notificationDeliveryPolicy;
 	private final EmailSender emailSender;
 	private final TransactionTemplate transactions;
@@ -47,20 +46,18 @@ public class EmailOutboxWorker {
 	@Autowired
 	public EmailOutboxWorker(
 			EmailOutboxRepository outboxRepository,
-			EmailOutboxService emailOutboxService,
 			NotificationDeliveryPolicy notificationDeliveryPolicy,
 			EmailSender emailSender,
 			PlatformTransactionManager transactionManager,
 			@Value("${bidpatch.mail.outbox.enabled:true}") boolean enabled,
 			@Value("${bidpatch.mail.outbox.max-attempts:5}") int maxAttempts
 	) {
-		this(outboxRepository, emailOutboxService, notificationDeliveryPolicy, emailSender, transactionManager,
+		this(outboxRepository, notificationDeliveryPolicy, emailSender, transactionManager,
 				Clock.systemUTC(), enabled, maxAttempts);
 	}
 
 	EmailOutboxWorker(
 			EmailOutboxRepository outboxRepository,
-			EmailOutboxService emailOutboxService,
 			NotificationDeliveryPolicy notificationDeliveryPolicy,
 			EmailSender emailSender,
 			PlatformTransactionManager transactionManager,
@@ -69,7 +66,6 @@ public class EmailOutboxWorker {
 			int maxAttempts
 	) {
 		this.outboxRepository = outboxRepository;
-		this.emailOutboxService = emailOutboxService;
 		this.notificationDeliveryPolicy = notificationDeliveryPolicy;
 		this.emailSender = emailSender;
 		this.transactions = new TransactionTemplate(transactionManager);
@@ -98,7 +94,6 @@ public class EmailOutboxWorker {
 
 	/** 보낼 차례가 된 메일을 최대 {@value #BATCH_SIZE}건 보내고 처리한 건수를 돌려준다. */
 	public int processBatch() {
-		emailOutboxService.expireDrafts(clock.instant(), BATCH_SIZE);
 		List<Claim> claimed = claimDueWithDeadlockRetry();
 		if (claimed == null) {
 			return 0;

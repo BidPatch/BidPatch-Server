@@ -38,7 +38,7 @@ public final class Cp9Report {
 				Objects.equals(JSON.writeValueAsString(entry.getValue()), JSON.writeValueAsString(observed.get(entry.getKey()))));
 		String result = missing ? "INCOMPLETE" : match ? "PASS" : "FAIL";
 		Map<String, Object> event = new LinkedHashMap<>();
-		event.put("schemaVersion", 1);
+		event.put("schemaVersion", 2);
 		event.put("runId", RUN);
 		event.put("eventId", "e%03d".formatted(EVENTS.size() + 1));
 		event.put("scenarioId", scenario);
@@ -73,6 +73,7 @@ public final class Cp9Report {
 
 	private static void writeIndex(Path folder) throws IOException {
 		Map<String, Object> summary = new LinkedHashMap<>();
+		summary.put("schemaVersion", 2);
 		summary.put("runId", RUN);
 		summary.put("mode", MODE);
 		summary.put("source", System.getProperty("cp9.source", "unknown"));

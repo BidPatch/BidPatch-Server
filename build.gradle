@@ -57,7 +57,7 @@ tasks.named('test') {
 		useJUnitPlatform { includeTags 'cp9' }
 		include '**/Cp9ReplayTest.class'
 		if (!live) {
-			include '**/DeadlineReminderServiceTests.class', '**/EmailDecisionIntegrationTests.class'
+			include '**/DeadlineReminderServiceTests.class', '**/AutoReviewEmailIntegrationTests.class'
 		}
 		maxParallelForks = 1
 		forkEvery = 0
@@ -75,7 +75,7 @@ tasks.named('test') {
 		systemProperty 'cp9.run', runId
 		systemProperty 'cp9.inspect', !live && paid == 'once' ? '0' : inspect
 		systemProperty 'cp9.live', live
-		systemProperty 'cp9.tests', live ? 'Cp9ReplayTest' : 'Cp9ReplayTest, DeadlineReminderServiceTests, EmailDecisionIntegrationTests'
+		systemProperty 'cp9.tests', live ? 'Cp9ReplayTest' : 'Cp9ReplayTest, DeadlineReminderServiceTests, AutoReviewEmailIntegrationTests'
 		if (live) {
 			if (paid == 'once') dependsOn 'cp9Replay'
 			systemProperty 'cp9.agent', agentDir.absolutePath
@@ -130,9 +130,9 @@ tasks.named('test') {
 			def events = new File(folder, 'decisions.jsonl').readLines('UTF-8').collect { new groovy.json.JsonSlurper().parseText(it) }
 			def required = ['S01/V1','S01/MANUAL','S01/AUTO','S01/REPLACEMENT','S02/REPEAT','S03/DOWNLOAD','F01/OUTAGE']
 			if (!live) required += ['S06/SATISFIED','S06/NEEDS_CONFIRMATION','S07/A','S07/B','S07/C','S07/D','S07/E',
-					'S07/REPLACED','S08/APPROVE','S08/REJECT','S08/CANCEL','S08/CONFLICT']
+					'S07/REPLACED','S08/AUTO_SENT','S08/OPT_OUT','S08/STALE_REVIEW','S08/DEDUPLICATED']
 			def keys = events.collect { it.scenarioId + '/' + it.variant }
-			if (events.any { it.runId != runId || it.result != 'PASS' } || keys.sort() != required.sort()
+			if (events.any { it.schemaVersion != 2 || it.runId != runId || it.result != 'PASS' } || keys.sort() != required.sort()
 					|| events.eventId.toSet().size() != events.size()) {
 				throw new GradleException("사례 누락 또는 중복. 누락 ${required - keys}, 관측 ${keys}")
 			}

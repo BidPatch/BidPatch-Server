@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -32,10 +33,9 @@ class EmailClaimTests {
 	private static final Instant NOW = Instant.parse("2026-12-19T07:00:00Z");
 	private final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
 	private final EmailOutboxRepository repository = mock(EmailOutboxRepository.class);
-	private final EmailOutboxService queue = mock(EmailOutboxService.class);
 	private final EmailSender sender = mock(EmailSender.class);
 	private final NotificationDeliveryPolicy policy = mock(NotificationDeliveryPolicy.class);
-	private final EmailOutboxWorker worker = new EmailOutboxWorker(repository, queue, policy, sender, manager,
+	private final EmailOutboxWorker worker = new EmailOutboxWorker(repository, policy, sender, manager,
 			Clock.fixed(NOW, ZoneOffset.UTC), true, 3);
 
 	EmailClaimTests() {
@@ -47,7 +47,7 @@ class EmailClaimTests {
 	}
 
 	private EmailOutbox mail(long id) {
-		EmailOutbox row = new EmailOutbox(1L, null, null, "TEST", "claim-" + id, "to@example.test",
+		EmailOutbox row = new EmailOutbox(1L, 2L, 3L, EmailOutbox.AUTO_REVIEW_TEMPLATE, "claim-" + id, "to@example.test",
 				"제목", "본문", null, null, true, NOW);
 		ReflectionTestUtils.setField(row, "id", id);
 		return row;
@@ -65,10 +65,49 @@ class EmailClaimTests {
 		doThrow(rollback(1213)).doNothing().when(manager).commit(any());
 
 		assertThat(worker.processBatch()).isEqualTo(1);
-		verify(queue).expireDrafts(NOW, EmailOutboxWorker.BATCH_SIZE);
 		verify(repository, never()).findById(1L);
 		verify(sender).send(message);
 		assertThat(committed.getStatus()).isEqualTo(EmailOutbox.Status.SENT);
+	}
+
+	@Test
+	void retriesTransientReadFailureBeforeSending() {
+		EmailOutbox row = mail(4L);
+		when(repository.lockDue(NOW, EmailOutboxWorker.BATCH_SIZE)).thenReturn(List.of(row));
+		when(repository.findById(4L)).thenThrow(new TransientDataAccessResourceException("lookup failed"))
+				.thenReturn(Optional.of(row));
+		assertThat(worker.processBatch()).isOne();
+		verifyNoInteractions(sender);
+		assertThat(row.getStatus()).isEqualTo(EmailOutbox.Status.PENDING);
+		assertThat(row.getLastError()).isEqualTo("TransientDataAccessResourceException");
+		assertThat(row.getNextAttemptAt()).isEqualTo(NOW.plusSeconds(60));
+	}
+
+	@Test
+	void rechecksLeaseAndExpiryWhenPreparationTakesTime() {
+		for (boolean leaseExpired : List.of(true, false)) {
+			Clock clock = mock(Clock.class);
+			when(clock.instant()).thenReturn(NOW);
+			EmailOutbox row = mail(5L);
+			Instant limit = leaseExpired ? NOW.plus(EmailOutboxWorker.LOCK_DURATION) : NOW.plusSeconds(1);
+			when(repository.lockDue(NOW, EmailOutboxWorker.BATCH_SIZE)).thenReturn(List.of(row));
+			when(repository.findById(5L)).thenReturn(Optional.of(row));
+			when(policy.prepare(row, NOW)).thenAnswer(invocation -> {
+				when(clock.instant()).thenReturn(limit);
+				return new NotificationDeliveryPolicy.Delivery(null,
+						new EmailMessage("to@example.test", "제목", "본문", null));
+			});
+			if (!leaseExpired) {
+				ReflectionTestUtils.setField(row, "expiresAt", limit);
+			}
+			assertThat(new EmailOutboxWorker(repository, policy, sender, manager, clock, true, 3).processBatch()).isOne();
+			verify(policy).prepare(row, NOW);
+			verifyNoInteractions(sender);
+			assertThat(row.getStatus()).isEqualTo(leaseExpired ? EmailOutbox.Status.SENDING : EmailOutbox.Status.SKIPPED);
+			if (!leaseExpired) {
+				assertThat(row.getLastError()).isEqualTo("EXPIRED");
+			}
+		}
 	}
 
 	@Test

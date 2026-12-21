@@ -14,14 +14,13 @@ import com.bidpatch.server.tracking.domain.TrackedNotice;
 import com.bidpatch.server.tracking.repository.TrackedNoticeRepository;
 import com.bidpatch.server.user.domain.User;
 import com.bidpatch.server.user.repository.UserRepository;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 승인 직전과 매 발송 시점에 수신자와 근거를 확인한다. 조회 실패는 생략 사유로 변환하지 않는다. */
+/** 매 발송 시점에 수신자와 근거를 확인한다. 조회 실패는 생략 사유로 변환하지 않는다. */
 @Service
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
@@ -34,25 +33,18 @@ public class NotificationDeliveryPolicy {
 	private final AutoReviewEmailService autoReviewEmailService;
 	private final EmailSender emailSender;
 
-	public String skipReason(EmailOutbox outbox, Instant now) {
-		return evaluate(outbox, now).skipReason();
-	}
-
 	public Delivery prepare(EmailOutbox outbox, Instant now) {
-		if (outbox.requiresApproval() && outbox.getApprovedAt() == null) {
-			return Delivery.skip("MISSING_APPROVAL");
+		NotificationType type = outbox.notificationType();
+		if (type == null) {
+			return Delivery.skip("UNKNOWN_TEMPLATE");
 		}
-		return evaluate(outbox, now);
-	}
-
-	private Delivery evaluate(EmailOutbox outbox, Instant now) {
 		if (outbox.getExpiresAt() != null && !outbox.getExpiresAt().isAfter(now)) {
 			return Delivery.skip("EXPIRED");
 		}
-		if (outbox.requiresApproval() && !outbox.getCreatedAt().plus(Duration.ofHours(24)).isAfter(now)) {
+		if (outbox.isAutoReviewMail() && !outbox.getCreatedAt().plus(EmailOutbox.AUTO_REVIEW_TTL).isAfter(now)) {
 			return Delivery.skip("EXPIRED");
 		}
-		if (outbox.getSimulated() == null ? outbox.requiresApproval()
+		if (outbox.getSimulated() == null ? outbox.isAutoReviewMail()
 				: outbox.getSimulated() == emailSender.isLive()) {
 			return Delivery.skip("DELIVERY_MODE_CHANGED");
 		}
@@ -74,22 +66,21 @@ public class NotificationDeliveryPolicy {
 				return Delivery.skip("UNTRACKED");
 			}
 		}
-		boolean deadline = NotificationType.DEADLINE_APPROACHING.name().equals(outbox.getTemplateCode());
 		RenderedEmail stored = new RenderedEmail(outbox.getSubject(), outbox.getTextBody(), outbox.getHtmlBody());
-		if (!deadline && !outbox.requiresApproval()) {
+		if (type == NotificationType.REVISION_READY) {
 			return Delivery.send(user.getEmail(), stored);
 		}
 		if (tracked == null || outbox.getNotificationId() == null) {
 			return Delivery.skip("NO_NOTIFICATION");
 		}
 		Notification notification = notificationRepository.findById(outbox.getNotificationId()).orElse(null);
-		if (notification == null || !notification.getType().name().equals(outbox.getTemplateCode())
+		if (notification == null || notification.getType() != type
 				|| !tracked.getId().equals(notification.getTrackedNoticeId())
 				|| !outbox.getUserId().equals(notification.getUserId())
 				|| !outbox.getDedupKey().equals("email:" + notification.getDedupKey())) {
 			return Delivery.skip("NOTIFICATION_CHANGED");
 		}
-		if (deadline) {
+		if (type == NotificationType.DEADLINE_APPROACHING) {
 			return deadlineReminderService.refreshEmail(tracked, notification, now)
 					.map(mail -> Delivery.send(user.getEmail(), mail))
 					.orElseGet(() -> Delivery.skip("DEADLINE_NO_LONGER_APPLICABLE"));

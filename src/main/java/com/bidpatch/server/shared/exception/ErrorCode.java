@@ -32,8 +32,6 @@ public enum ErrorCode {
 			"인증코드가 만료되었습니다. 인증코드를 다시 받아 주세요."),
 	EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED",
 			"인증코드 입력 횟수를 초과했습니다. 인증코드를 다시 받아 주세요."),
-	EMAIL_DECISION_CONFLICT(HttpStatus.CONFLICT, "EMAIL_DECISION_CONFLICT",
-			"메일 상태가 변경되었거나 처리할 수 없습니다. 최신 상태를 확인해 주세요."),
 	MAIL_DELIVERY_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "MAIL_DELIVERY_FAILED",
 			"인증 메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요."),
 

@@ -163,7 +163,7 @@ class EmailOutboxWorkerTests {
 		Long disabledId = enqueue(user, "skip-disabled").orElseThrow().getId();
 		User other = user(true, true);
 		Long expiredId = transactions.execute(status -> outboxService.enqueue(new EmailOutboxRequest(
-				other.getId(), null, null, "TEST", "skip-expired", "[BidPatch] 만료", "본문", null,
+				other.getId(), null, null, "REVISION_READY", "skip-expired", "[BidPatch] 만료", "본문", null,
 				Instant.now().minusSeconds(1)), Instant.now()).orElseThrow().getId());
 		jdbc.update("update users set email_notifications_enabled = false where id = ?", user.getId());
 
@@ -250,7 +250,7 @@ class EmailOutboxWorkerTests {
 
 	private Optional<EmailOutbox> enqueue(User user, String dedupKey) {
 		return transactions.execute(status -> outboxService.enqueue(new EmailOutboxRequest(
-				user.getId(), null, null, "TEST", dedupKey, "[BidPatch] 테스트", "본문", "<p>본문</p>", null),
+				user.getId(), null, null, "REVISION_READY", dedupKey, "[BidPatch] 테스트", "본문", "<p>본문</p>", null),
 				Instant.now()));
 	}
 

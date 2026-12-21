@@ -59,15 +59,6 @@ public class EmailOutboxService {
 		return Optional.of(outboxRepository.saveAndFlush(outbox));
 	}
 
-	@Transactional
-	public void expireDrafts(Instant now, int limit) {
-		for (EmailOutbox draft : outboxRepository.lockExpiredDrafts(now, limit)) {
-			String reason = draft.getStatus() == EmailOutbox.Status.WAITING_APPROVAL
-					? "EXPIRED" : "MISSING_APPROVAL";
-			draft.markSkipped(now, reason);
-		}
-	}
-
 	public static boolean canReceive(User user) {
 		return user.getEmailVerifiedAt() != null && user.isEmailNotificationsEnabled();
 	}
